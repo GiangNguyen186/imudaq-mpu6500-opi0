@@ -1,0 +1,247 @@
+\section{NGHIÊN CỨU LIÊN QUAN VÀ CƠ SỞ LÝ THUYẾT}
+
+Việc tự xây dựng một trình điều khiển nhân Linux cho cảm biến quán tính trên bo mạch ARM thay thế giải pháp thăm dò ở tầng người dùng không thể tiến hành cảm tính, mà đòi hỏi phải đối chiếu chính xác đặc tả thanh ghi của cảm biến MPU6500 (địa chỉ I2C \texttt{0x68}), sơ đồ phần cứng của bo mạch Orange Pi Zero cũng như cơ chế vận hành nội tại của nhân Linux và hệ thống build Yocto. Xuất phát từ yêu cầu đó, các tài liệu kỹ thuật gốc, đặc tả bo mạch và giải pháp liên quan được phân tích trước hết nhằm xác lập cơ sở đối chứng (Mục~2.1), từ đó hệ thống hóa chuỗi kiến thức lý thuyết cốt lõi từ giao tiếp I2C, Device Tree, hệ thống con IIO, ngắt Threaded IRQ đến chỉ số rung động $RMS_{3D}$ (Mục~2.2) làm nền tảng trực tiếp cho khâu thiết kế kiến trúc tiếp theo.
+
+\subsection{Phân tích các nguồn tài liệu tham khảo}
+
+\subsubsection{Datasheet và Register Map MPU-6500 (InvenSense/TDK)}
+
+Hai tài liệu gốc quan trọng nhất ở tầng cảm biến là tài liệu đặc tả sản phẩm (\textit{MPU-6500 Product Specification}) và bản đồ thanh ghi (\textit{MPU-6500 Register Map and Descriptions}) do InvenSense/TDK phát hành~\cite{mpu6500_ps}. Đây là căn cứ kỹ thuật xác định chính xác địa chỉ I2C mặc định của thiết bị (\texttt{0x68} khi chân \texttt{AD0} kéo xuống GND), chu trình khởi động, cấu trúc bộ đệm FIFO 512~byte, cơ chế ngắt và hệ số quy đổi giá trị số thô sang đơn vị vật lý.
+
+Việc đối chiếu chặt chẽ tài liệu đặc tả phần cứng MPU6500 giúp xác lập đúng các thông số thiết yếu trong mã nguồn driver:
+\begin{itemize}
+    \item \textbf{Mã định danh thiết bị (\texttt{WHO\_AM\_I}, địa chỉ \texttt{0x75}):} Cảm biến MPU6500 trả về giá trị cố định \texttt{0x70}. Việc kiểm tra đúng hằng số \texttt{0x70} trong hàm \texttt{probe()} giúp driver xác thực chính xác phần cứng thực tế gắn tại địa chỉ I2C \texttt{0x68} và loại trừ lỗi kết nối bus.
+    \item \textbf{Cấu hình bộ lọc thông thấp và tốc độ lấy mẫu gia tốc:} MPU6500 tách riêng thanh ghi \texttt{CONFIG} (\texttt{0x1A}) và \texttt{ACCEL\_CONFIG2} (\texttt{0x1D}) cho phép cấu hình bộ lọc thông thấp số (DLPF) của khối gia tốc kế. Trong hiện thực, driver đặt \texttt{CONFIG = 0x01} (nhịp đồng bộ nội 1~kHz) và giữ \texttt{ACCEL\_CONFIG2} ở giá trị mặc định sau reset (\texttt{0x00}, tương ứng \texttt{ACCEL\_FCHOICE\_B = 0}), nhờ đó khối gia tốc kế duy trì tốc độ lấy mẫu nội 1~kHz làm gốc chia tần cho thanh ghi \texttt{SMPLRT\_DIV}.
+    \item \textbf{Quản lý năng lượng độc lập theo trục:} Thanh ghi \texttt{PWR\_MGMT\_2} (\texttt{0x6C}) cho phép tắt hoàn toàn 3 trục con quay hồi chuyển (ghi giá trị \texttt{0x07}) trong khi vẫn duy trì hoạt động của 3 trục gia tốc kế, giúp tiết kiệm năng lượng và giữ luồng dữ liệu FIFO thuần nhất cho bài toán đo rung động.
+\end{itemize}
+
+\subsubsection{Các giải pháp đọc cảm biến ở User-space}
+
+Trong cộng đồng phát triển nhúng Linux, cách tiếp cận nhanh để giao tiếp cảm biến I2C là đọc trực tiếp từ tầng \textit{user-space} thông qua trình điều khiển bus chung \texttt{i2c-dev} (tệp thiết bị \texttt{/dev/i2c-0}). Các ứng dụng C hoặc Python (sử dụng thư viện \texttt{smbus2} hoặc lệnh dòng \texttt{i2cget}/\texttt{i2cset} thuộc gói \texttt{i2c-tools}) gửi lời gọi hệ thống \texttt{ioctl()} mang cờ \texttt{I2C\_RDWR} hoặc \texttt{I2C\_SMBUS} xuống nhân Linux để truy xuất từng thanh ghi của cảm biến tại địa chỉ \texttt{0x68} theo chu kỳ định thời phần mềm (\texttt{usleep()}/\texttt{nanosleep()}).
+
+Phân tích thực nghiệm và lý thuyết cho thấy hướng tiếp cận user-space chỉ phù hợp cho việc kiểm tra phần cứng ban đầu (\textit{bring-up}) hoặc thu thập ở tần số rất thấp (vài Hz đến vài chục Hz), và không đáp ứng được yêu cầu thu thập dữ liệu rung động chuẩn xác:
+\begin{itemize}
+    \item Vòng lặp thăm dò (\textit{polling}) tiêu tốn chu kỳ CPU liên tục cho các lần chuyển ngữ cảnh (\textit{context switch}) giữa không gian người dùng và không gian nhân.
+    \item Không thể gắn trực tiếp trình phục vụ ngắt cứng vào chân \texttt{INT} từ user-space một cách xác định, dẫn đến việc lệ thuộc vào bộ lập lịch tiến trình không thời gian thực (\textit{non-realtime scheduler}) của Linux và phát sinh độ trễ ngẫu nhiên (\textit{jitter}) lớn khi hệ thống có tải nền.
+    \item Không cung cấp giao diện chuẩn hóa cho các công cụ phân tích hay ứng dụng khác cùng khai thác như khung IIO của nhân Linux.
+\end{itemize}
+
+\subsubsection{Mã nguồn Linux Kernel, IIO Subsystem và Yocto Project}
+
+Để thiết kế driver đúng chuẩn kiến trúc nhân Linux, nhóm nghiên cứu tài liệu chính thức của Linux Kernel về IIO~\cite{linux_iio}, đặc tả Device Tree và I2C/SMBus~\cite{linux_i2c_dt}, cơ chế ngắt Threaded IRQ~\cite{linux_irq,corbet_ldd3,love_lkd}, đồng thời đọc trực tiếp mã nguồn driver mainline \texttt{inv-mpu6050-i2c} trên nhân Linux phiên bản \texttt{6.6.85} tại thư mục \texttt{drivers/iio/imu/inv\_mpu6050/}~\cite{linux_inv_mpu6050}. Khảo sát trực tiếp mã nguồn nhân cho thấy \texttt{inv-mpu6050-i2c} là một driver đa năng quy mô lớn (\textbf{11 tệp nguồn, 3,969 dòng mã C}) hỗ trợ cả I2C, SPI, ACPI và từ kế phụ, kéo theo một số đánh đổi khi triển khai trên nút đo rung biên tối giản:
+\begin{itemize}
+    \item \textbf{Độ phức tạp đường ống và tài nguyên phụ:} Driver sử dụng cơ chế \texttt{devm\_iio\_triggered\_buffer\_setup()} (\texttt{inv\_mpu\_core.c}, dòng~1656) đòi hỏi tầng người dùng phải gán \texttt{current\_trigger} trước khi thu thập, đồng thời tự động đăng ký thêm bus I2C dồn kênh phụ \texttt{i2c-1} qua \texttt{i2c\_mux\_add\_adapter()} (\texttt{inv\_mpu\_i2c.c}, dòng~145) dù phần cứng không gắn từ kế ngoài.
+    \item \textbf{Cấu hình mặc định chưa tối ưu cho đo rung gia tốc:} Mặc định khởi tạo dải đo $\pm 2g$ và đăng ký 7 kênh (gia tốc, gyroscope, nhiệt độ), đòi hỏi ứng dụng người dùng phải tự ghi lại hệ số scale và tắt thủ công 4 kênh thừa trong mỗi phiên đo.
+    \item \textbf{Thiếu khả năng quan sát tràn FIFO ở tầng người dùng:} Kiểm tra trực tiếp \texttt{inv\_mpu\_ring.c} (dòng 104--107) cho thấy khi phát hiện FIFO sắp tràn (\texttt{fifo\_count >= fifo\_size - 3*bytes\_per\_datum}), mainline chỉ in cảnh báo \texttt{dev\_warn(..., "fifo overflow reset")} vào nhật ký nhân rồi xả FIFO --- không duy trì bộ đếm nguyên tử và không xuất thuộc tính \texttt{sysfs} để chương trình biên kiểm tra tự động.
+\end{itemize}
+Trong đồ án này, \texttt{inv-mpu6050-i2c} được giữ lại song song trên ảnh hệ điều hành để đóng vai trò \textbf{hệ quy chiếu đối chứng A/B} với driver tùy biến \texttt{mpu6500\_imudaq} khi điều khiển cùng cảm biến MPU6500 tại địa chỉ \texttt{0x68}.
+
+Ở tầng xây dựng hệ điều hành, đồ án tham khảo bộ tài liệu \textit{Yocto Project 5.0 LTS (Scarthgap)}~\cite{yocto_scarthgap,vasquez_2025} cùng lớp hỗ trợ bo mạch (BSP) \texttt{meta-sunxi}~\cite{meta_sunxi}. Tài liệu của Yocto quy định chuẩn hóa việc tổ chức metadata theo mô hình nhiều lớp (\textit{layer}), tách biệt mã nguồn BSP sẵn có khỏi các tùy biến riêng của dự án (\texttt{meta-imudaq}), đồng thời cung cấp lớp kế thừa \texttt{inherit module} để biên dịch chéo các driver ngoài cây nhân (\textit{out-of-tree kernel module}) và tích hợp bản vá Device Tree qua tệp mở rộng \texttt{.bbappend}.
+
+\subsubsection{Tài liệu nền tảng Orange Pi Zero (Allwinner H2+)}
+
+Bo mạch mục tiêu thực tế của đồ án là \textbf{Orange Pi Zero} (phiên bản tiêu chuẩn dung lượng RAM 512~MB)~\cite{orangepi_zero,linux_sunxi}. Đối chiếu sơ đồ nguyên lý chính thức của nhà sản xuất Xunlong với thông tin cây thiết bị đọc từ nhân Linux đang chạy (\texttt{/proc/device-tree/compatible}) xác nhận bo mạch sử dụng SoC \textbf{Allwinner H2+} (mã nhân Linux: \texttt{allwinner,sun8i-h2-plus}), bộ xử lý 4 nhân ARM Cortex-A7 kiến trúc ARMv7-A.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{image/block_H2p.png}
+\caption{Sơ đồ khối tổng thể phần cứng Orange Pi Zero sử dụng SoC Allwinner H2+}
+\label{fig:opi0_block}
+\end{figure}
+
+Hình~\ref{fig:opi0_block} thể hiện sơ đồ khối tổng thể của bo mạch Orange Pi Zero xoay quanh SoC Allwinner H2+. Hệ thống tích hợp bộ nhớ LPDDR3, bộ nhớ SPI NOR Flash, khe cắm thẻ nhớ microSD (\texttt{SD0} dùng để chứa bootloader U-Boot, nhân Linux và root filesystem của Yocto), chip Wi-Fi XR819 giao tiếp qua \texttt{SD1}, chip thu phát mạng Ethernet RTL8211E giao tiếp qua \texttt{RGMII} ra cổng \texttt{RJ45} (phục vụ kết nối SSH và truyền tệp dữ liệu về máy trạm), cùng hai hàng chân mở rộng gồm header 26 chân (\texttt{13*2EXT GPIO}) và header 13 chân (\texttt{13*1EXT GPIO}).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.90\textwidth]{image/power_tree.png}
+\caption{Sơ đồ phân phối nguồn (Power Tree) trên bo mạch Orange Pi Zero}
+\label{fig:opi0_power_tree}
+\end{figure}
+
+Về mặt cấp nguồn, sơ đồ phân phối nguồn trên Hình~\ref{fig:opi0_power_tree} cho thấy nguồn đầu vào \texttt{DCIN 5V/2A} được chia thành các nhánh hạ áp độc lập thông qua các IC nguồn chuyên dụng: \texttt{SY8113B} cấp nguồn \texttt{1.3V/3A} cho lõi CPU (\texttt{VCC-CPUX}), \texttt{SY8089A} cấp \texttt{1.2V/2A} cho khối hệ thống (\texttt{SYSTEM}), và các bộ \texttt{SY8008B} cấp \texttt{1.5V/1A} cho \texttt{DRAM}, \texttt{3.3V/300mA} cho \texttt{AVCC/RTC} cùng đường \texttt{3.3V/0.8A} cho \texttt{VCC-IO}. Việc nắm rõ nhánh \texttt{VCC-IO} có dòng tối đa 0.8~A đảm bảo bo mạch đủ công suất cấp nguồn trực tiếp 3.3~V cho module cảm biến MPU6500 qua Pin~1 mà không gây sụt áp cho lõi xử lý hay khối truyền thông.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{image/GPIO_assignment_1.png}
+\caption{Bảng phân bổ chân GPIO của SoC Allwinner H2+ (Port A, C, D, E)}
+\label{fig:opi0_gpio1}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.78\textwidth]{image/debug.png}
+\caption{Sơ đồ mạch cổng Debug UART (\texttt{J3}) trên Orange Pi Zero}
+\label{fig:opi0_debug}
+\end{figure}
+
+Từ bảng phân bổ chân Port~A trên Hình~\ref{fig:opi0_gpio1}, có thể xác định chính xác các chân phục vụ bài toán ghép nối phần cứng và gỡ lỗi:
+\begin{itemize}
+    \item \textbf{Nhóm chân I2C-0 (\texttt{TWI0}):} Chân \texttt{PA11} (\texttt{TWI0\_SCK}) và \texttt{PA12} (\texttt{TWI0\_SDA}) được cấu hình đa hợp chức năng làm đường xung nhịp và dữ liệu cho bộ điều khiển \texttt{i2c-0}, đưa ra Pin~5 và Pin~3 trên header 26 chân.
+    \item \textbf{Chân ngắt cứng (\texttt{PA6}):} Chân \texttt{PA6} không bị chiếm dụng bởi ngoại vi mặc định (\texttt{NC}), có khả năng cấu hình làm chân ngắt ngoài (\texttt{EINT6}) và được đưa ra Pin~7 trên header 26 chân, phù hợp để nối trực tiếp với chân \texttt{INT} của MPU6500.
+    \item \textbf{Cổng Debug UART0:} Hai chân \texttt{PA4} (\texttt{UART-TX}) và \texttt{PA5} (\texttt{UART-RX}) được đưa ra đầu nối 3 chân \texttt{J3} (\texttt{SIP1x3}) gồm \texttt{GND} (Pin~1), \texttt{CPUX-URX} (Pin~2) và \texttt{CPUX-UTX} (Pin~3) như trên Hình~\ref{fig:opi0_debug}. Cổng UART này là kênh theo dõi nhật ký khởi động U-Boot/Linux và cứu hộ bắt buộc trong quá trình phát triển kernel driver.
+\end{itemize}
+
+\subsubsection{So sánh các giải pháp thu thập IMU hiện có và đối chiếu kiến trúc với Mainline}
+
+Để định vị rõ chỗ đứng kỹ thuật của giải pháp đề xuất, Bảng~\ref{tab:ch2_related_compare} tổng hợp ưu, nhược điểm của bốn phương án thu thập dữ liệu IMU phổ biến trong các bài toán giám sát rung động.
+
+\begin{table}[H]
+\centering
+\caption{So sánh các phương án thu thập dữ liệu cảm biến IMU cho bài toán giám sát rung động}
+\label{tab:ch2_related_compare}
+\footnotesize
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{3.1cm} >{\raggedright\arraybackslash}p{4.3cm} >{\raggedright\arraybackslash}p{4.3cm} >{\raggedright\arraybackslash}p{3.3cm}@{}}
+\toprule
+\textbf{Phương án} & \textbf{Ưu điểm chính} & \textbf{Hạn chế chính} & \textbf{Phạm vi phù hợp} \\
+\midrule
+\textbf{1. User-space Polling (\texttt{/dev/i2c-0})} & Triển khai nhanh bằng Python/C; không cần biên dịch kernel module. & Chuyển ngữ cảnh nhiều; phụ thuộc bộ lập lịch Linux; không khai thác ngắt cứng \texttt{INT}/FIFO; không chuẩn IIO. & Kiểm thử sơ bộ (\textit{bring-up}) ở tần số thấp ($< 50$~Hz). \\
+\midrule
+\textbf{2. Vi điều khiển độc lập (STM32/ESP32)} & Định thời ngắt cứng rất đều (bare-metal/RTOS); tiêu thụ điện thấp. & Thiếu hệ sinh thái Linux (SSH, tệp tin, Python, Yocto); phải viết riêng giao thức truyền thông lên máy chủ. & Nút cảm biến siêu tiết kiệm năng lượng chạy pin. \\
+\midrule
+\textbf{3. Mainline Linux Driver (\texttt{inv-mpu6050-i2c})} & Tích hợp sẵn trong nhân Linux; hỗ trợ nhiều chip; bộ nội suy \texttt{inv\_sensors\_timestamp} mịn. & Quy mô lớn (3,969 LOC); yêu cầu cấu hình trigger/scale/tắt 4 kênh; tạo bus \texttt{i2c-1} thừa; thiếu bộ đếm tràn FIFO trên \texttt{sysfs}. & Hệ thống Linux đa năng dùng nhiều loại IMU khác nhau. \\
+\midrule
+\textbf{4. Custom IIO Driver (\texttt{mpu6500\_imudaq}) trên Yocto (Đề tài)} & Gọn nhẹ, kiểm toán trắng (505 LOC); không cần trigger/mux phụ; tối ưu 3 trục $\pm 4g$; xuất \texttt{fifo\_overflow\_count} RW trên \texttt{sysfs}; đóng gói tái lập bằng Yocto. & Chuyên biệt cho MPU6500; phiên bản hiện tại gán timestamp ở bottom-half nên jitter \textit{Idle} lớn hơn mainline. & Nút giám sát biên Linux cần kiểm soát toàn phần phần cứng và kiểm toán mất mẫu. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Đi sâu hơn vào phép so sánh trực tiếp giữa hai trình điều khiển cùng chạy trên nhân Linux \texttt{6.6.85} của đồ án, Bảng~\ref{tab:ch2_custom_vs_mainline} đối chiếu chi tiết những cơ chế đặc thù mà \texttt{mpu6500\_imudaq} cung cấp (mà \texttt{inv-mpu6050-i2c} không có) cũng như đánh đổi kỹ thuật cần ghi nhận khách quan.
+
+\begin{table}[H]
+\centering
+\caption{Đối chiếu kiến trúc mã nguồn giữa \texttt{mpu6500\_imudaq} và mainline \texttt{inv-mpu6050-i2c} (Linux 6.6.85)}
+\label{tab:ch2_custom_vs_mainline}
+\footnotesize
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{3.2cm} >{\raggedright\arraybackslash}p{5.8cm} >{\raggedright\arraybackslash}p{6.0cm}@{}}
+\toprule
+\textbf{Tiêu chí đối chiếu} & \textbf{Mainline \texttt{inv-mpu6050-i2c}~\cite{linux_inv_mpu6050}} & \textbf{Custom \texttt{mpu6500\_imudaq} (Đề tài)} \\
+\midrule
+\textbf{Giám sát tràn FIFO ở user-space} & \textbf{Không có trên \texttt{sysfs}.} Chỉ kiểm tra \texttt{fifo\_count >= fifo\_size - 3*datum} và ghi \texttt{dev\_warn} vào \texttt{dmesg} (\texttt{inv\_mpu\_ring.c:104}). & \textbf{Có \texttt{fifo\_overflow\_count} (RW) trên \texttt{sysfs}.} Kiểm tra kép cả bit \texttt{INT\_STATUS \& 0x10} và \texttt{fifo\_count > 512}, cộng dồn bằng \texttt{atomic64\_t}, cho phép reset về 0 mỗi phiên đo. \\
+\midrule
+\textbf{Đường ống IIO \& tài nguyên phụ} & Dùng \texttt{devm\_iio\_triggered\_\allowbreak buffer\_setup()} (\texttt{inv\_mpu\_core.c:1656}); tự tạo thêm bus \texttt{i2c-1} (\texttt{i2c\_mux\_add\_adapter}) và 3 dummy regulator. & Dùng thẳng \texttt{devm\_iio\_kfifo\_\allowbreak buffer\_setup()}; không cần gán \texttt{current\_trigger} ở user-space; không sinh bus \texttt{i2c-1} thừa. \\
+\midrule
+\textbf{Tối ưu phần cứng cho đo rung} & Khởi tạo mặc định $\pm 2g$, đăng ký 7 kênh (accel, gyro, temp); user-space phải tắt 4 kênh và đổi scale thủ công. & Tắt cứng 3 trục Gyroscope ngay lúc \texttt{probe()} (\texttt{PWR\_MGMT\_2 = 0x07}), khóa $\pm 4g$, FIFO 6~B/mẫu (tối đa 85 mẫu/512~B). \\
+\midrule
+\textbf{Cấu hình ngắt cho GPIO H2+} & Cấu hình chung đa nền tảng qua bảng chip và lớp trigger. & Chủ động dùng xung 50~$\mu$s (\texttt{INT\_PIN\_CFG = 0x10}) + đọc xả \texttt{INT\_STATUS} trong \texttt{postenable()}/\texttt{predisable()} cho \texttt{PA6}. \\
+\midrule
+\textbf{Quy mô mã nguồn \& kiểm toán} & 11 tệp, \textbf{3,969 LOC} (hỗ trợ đa chip, SPI, ACPI, từ kế, \texttt{regmap}). & 2 tệp, \textbf{505 LOC} (\textbf{nhỏ hơn 7.86 lần}), \texttt{.ko} = 11,588~byte; dễ kiểm toán trắng từng thanh ghi. \\
+\midrule
+\textbf{Cơ chế đánh dấu thời gian} & \textbf{Ưu thế:} Lưu mốc ở top-half (\texttt{iio\_pollfunc\_store\_time}) + lọc chu kỳ \texttt{inv\_sensors\_timestamp\_\allowbreak interrupt}. & \textbf{Đánh đổi (v1):} Lấy \texttt{iio\_get\_time\_ns()} ở bottom-half sau đọc I2C $\Rightarrow$ chịu ảnh hưởng trễ \texttt{cpuidle} khi \textit{Idle}. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Cơ sở lý thuyết cốt lõi}
+
+\subsubsection{Cảm biến MPU6500 --- Nguyên lý và tổ chức dữ liệu}
+
+MPU6500 là cảm biến chuyển động 6 trục tích hợp trên một đế vi mạch đơn (\textit{single-chip}), gồm gia tốc kế MEMS 3 trục và con quay hồi chuyển MEMS 3 trục cùng bộ chuyển đổi ADC độ phân giải 16-bit cho từng kênh. Nguyên lý đo gia tốc dựa trên cấu trúc vi cơ điện tử biến thiên điện dung vi sai: khi chịu gia tốc dọc theo một trục hoặc gia tốc trọng trường $g$, khối nặng kiểm chứng (\textit{proof mass}) dịch chuyển làm thay đổi khe hở giữa các bản cực tụ điện, từ đó mạch đo điện dung và bộ ADC 16-bit chuyển đổi thành số nguyên có dấu theo định dạng bù~2 (\texttt{s16}) và lưu trữ theo thứ tự byte lớn trước (\textit{Big-Endian}, \texttt{IIO\_BE}).
+
+Trong thiết kế của đồ án, cảm biến được cấu hình ở dải đo toàn phần (\textit{Full-Scale Range}) $\pm 4g$ bằng cách ghi \texttt{0x08} vào thanh ghi \texttt{ACCEL\_CONFIG} (\texttt{0x1C}). Với bộ ADC 16-bit có dấu (dải giá trị từ $-32768$ đến $+32767$), độ nhạy của cảm biến là $8192~\text{LSB}/g$. Khi quy đổi giá trị thô $\text{raw}$ sang đơn vị gia tốc trọng trường $g$ và đơn vị chuẩn SI ($\text{m/s}^2$, với $g_0 = 9.80665~\text{m/s}^2$), ta có công thức:
+\begin{equation}
+a_g = \frac{\text{raw}}{8192}, \qquad a_{\text{m/s}^2} = \text{raw} \times \frac{4 \times 9.80665}{32768} \approx \text{raw} \times 1197101 \times 10^{-9}~\text{m/s}^2
+\end{equation}
+
+Hệ số $1197101$ nano-$\text{m/s}^2$ chính là giá trị được driver xuất ra thuộc tính \texttt{in\_accel\_scale} theo chuẩn \texttt{IIO\_VAL\_INT\_PLUS\_NANO} của nhân Linux. Về tốc độ lấy mẫu, khi cấu hình bộ lọc thông thấp số \texttt{CONFIG = 0x01} (băng thông DLPF 184~Hz, tần số lấy mẫu nội $f_{\text{internal}} = 1000~\text{Hz}$), tần số xuất mẫu $f_s$ được điều khiển thông qua thanh ghi chia tần số \texttt{SMPLRT\_DIV} (\texttt{0x19}) theo biểu thức:
+\begin{equation}
+f_s = \frac{1000}{\text{SMPLRT\_DIV} + 1}~\text{(Hz)}
+\end{equation}
+Ví dụ, giá trị \texttt{SMPLRT\_DIV} bằng 9, 4 và 1 tương ứng với các mức tần số chuẩn 100~Hz, 200~Hz và 500~Hz.
+
+MPU6500 tích hợp bộ nhớ đệm phần cứng \textbf{FIFO dung lượng 512~byte}. Khi chỉ bật ba kênh gia tốc kế vào FIFO (\texttt{FIFO\_EN = 0x08}), mỗi mẫu hoàn chỉnh gồm 6~byte liên tiếp theo thứ tự \texttt{ACCEL\_XOUT\_H}, \texttt{ACCEL\_XOUT\_L}, \texttt{ACCEL\_YOUT\_H}, \texttt{ACCEL\_YOUT\_L}, \texttt{ACCEL\_ZOUT\_H}, \texttt{ACCEL\_ZOUT\_L}. Như vậy, bộ đệm FIFO chứa được tối đa $\lfloor 512 / 6 \rfloor = 85$ mẫu gia tốc trước khi xảy ra hiện tượng tràn (\textit{FIFO overflow}), cho phép bộ xử lý đọc theo lô nhiều mẫu cùng lúc nhằm giảm tần suất giao dịch bus và tránh mất dữ liệu khi hệ thống bận tạm thời. Bảng~\ref{tab:ch2_mpu6500_regs} tóm tắt các thanh ghi MPU6500 được driver \texttt{mpu6500\_imudaq} trực tiếp sử dụng.
+
+\begin{table}[H]
+\centering
+\caption{Tóm tắt các thanh ghi MPU6500 sử dụng trong driver \texttt{mpu6500\_imudaq}}
+\label{tab:ch2_mpu6500_regs}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{4.2cm} >{\raggedright\arraybackslash}p{2.5cm} >{\raggedright\arraybackslash}p{8.3cm}@{}}
+\toprule
+\textbf{Tên thanh ghi} & \textbf{Địa chỉ} & \textbf{Chức năng và cấu hình sử dụng} \\
+\midrule
+\texttt{SMPLRT\_DIV} & \texttt{0x19} & Chia tần số lấy mẫu từ gốc 1~kHz ($f_s = 1000 / (\text{div} + 1)$). \\
+\midrule
+\texttt{CONFIG} & \texttt{0x1A} & Cấu hình DLPF mức \texttt{0x01} (184~Hz, tần số nội 1~kHz). \\
+\midrule
+\texttt{ACCEL\_CONFIG} & \texttt{0x1C} & Chọn dải đo $\pm 4g$ (\texttt{0x08}, độ nhạy $8192~\text{LSB}/g$). \\
+\midrule
+\texttt{FIFO\_EN} & \texttt{0x23} & Bật ghi 3 trục gia tốc vào FIFO (\texttt{0x08}, 6~byte/mẫu). \\
+\midrule
+\texttt{INT\_PIN\_CFG} & \texttt{0x37} & Cấu hình chân ngắt \texttt{INT} dạng xung 50~$\mu$s, xóa khi đọc (\texttt{0x10}). \\
+\midrule
+\texttt{INT\_ENABLE} & \texttt{0x38} & Bật ngắt Data Ready (\texttt{0x01}) và FIFO Overflow (\texttt{0x10}). \\
+\midrule
+\texttt{INT\_STATUS} & \texttt{0x3A} & Đọc cờ trạng thái ngắt và cờ tràn FIFO; đọc để xả ngắt. \\
+\midrule
+\texttt{ACCEL\_XOUT\_H..\allowbreak ZOUT\_L} & \texttt{0x3B--0x40} & 6 thanh ghi chứa giá trị gia tốc X, Y, Z dạng \texttt{s16} Big-Endian. \\
+\midrule
+\texttt{USER\_CTRL} & \texttt{0x6A} & Bật bộ đệm FIFO (\texttt{0x40}) và đặt lại FIFO (\texttt{0x04}). \\
+\midrule
+\texttt{PWR\_MGMT\_1} & \texttt{0x6B} & Reset phần cứng (\texttt{0x80}) và chọn nguồn xung PLL (\texttt{0x01}). \\
+\midrule
+\texttt{PWR\_MGMT\_2} & \texttt{0x6C} & Tắt 3 trục Gyroscope (\texttt{0x07}), giữ bật 3 trục Accelerometer. \\
+\midrule
+\texttt{FIFO\_COUNTH/L} & \texttt{0x72--0x73} & Đọc tổng số byte hiện có trong FIFO (2~byte Big-Endian). \\
+\midrule
+\texttt{FIFO\_R\_W} & \texttt{0x74} & Cửa sổ đọc tuần tự khối dữ liệu ra khỏi FIFO. \\
+\midrule
+\texttt{WHO\_AM\_I} & \texttt{0x75} & Thanh ghi nhận dạng chip, giá trị chuẩn MPU6500 là \texttt{0x70}. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{Chuẩn giao tiếp I2C}
+
+I2C (\textit{Inter-Integrated Circuit}) là chuẩn truyền thông nối tiếp đồng bộ hai dây gồm đường dữ liệu hai chiều \texttt{SDA} (\textit{Serial Data}) và đường xung nhịp \texttt{SCL} (\textit{Serial Clock}). Cả hai đường dây đều hoạt động ở chế độ cực máng hở (\textit{open-drain}), nghĩa là thiết bị chủ (\textit{master} --- bộ điều khiển \texttt{mv64xxx\_i2c} trên Allwinner H2+) và thiết bị tớ (\textit{slave} --- cảm biến MPU6500) chỉ có khả năng kéo đường dây xuống mức thấp (GND), còn trạng thái mức cao (3.3~V) được duy trì nhờ các điện trở kéo lên (\textit{pull-up resistor}).
+
+Một phiên giao tiếp I2C bắt đầu bằng điều kiện \texttt{START} (kéo \texttt{SDA} từ cao xuống thấp khi \texttt{SCL} đang ở mức cao), tiếp theo là 7~bit địa chỉ thiết bị (với MPU6500 khi chân \texttt{AD0} nối đất là \texttt{0x68}) kết hợp 1~bit chỉ hướng đọc/ghi (\texttt{R/W}), sau mỗi byte truyền đều có 1~bit xác nhận (\texttt{ACK/NACK}) từ bên nhận, và kết thúc bằng điều kiện \texttt{STOP}. Về tốc độ, ngoài chế độ chuẩn 100~kHz (\textit{Standard Mode}), đồ án cấu hình bus ở chế độ nhanh 400~kHz (\textit{Fast Mode}) nhằm rút ngắn thời gian chiếm dụng bus cho mỗi lần đọc lô dữ liệu FIFO.
+
+Trong nhân Linux, tầng giao thức SMBus/I2C giới hạn kích thước mỗi lần đọc khối qua hàm \texttt{i2c\_smbus\_read\_i2c\_block\_data()} tối đa là \texttt{I2C\_SMBUS\_BLOCK\_MAX = 32}~byte. Do đó, khi FIFO tích lũy lượng dữ liệu lớn hơn 32~byte, driver phải chia nhỏ thành nhiều lượt đọc khối 32~byte liên tiếp. Ngoài ra, đặc tính open-drain cũng giải thích hiện tượng treo bus (\textit{I2C bus locked}): nếu nhiễu điện trên dây nối rời hoặc sườn xung không sắc nét làm slave giữ đường \texttt{SDA} hoặc \texttt{SCL} ở mức thấp do mất đồng bộ xung nhịp ở tần số truyền cao, bộ điều khiển \texttt{mv64xxx} không thể phát tín hiệu \texttt{START} mới và hết thời gian chờ giao dịch.
+
+\subsubsection{Linux Driver Model và Device Tree}
+
+Mô hình trình điều khiển thiết bị trong Linux (\textit{Linux Device Model}) tách biệt rõ ràng ba thành phần: \textbf{Bus} (bộ điều khiển giao tiếp như I2C core), \textbf{Device} (thực thể phần cứng được phát hiện hoặc khai báo qua Device Tree), và \textbf{Driver} (mã điều khiển thiết bị). Khi nhân Linux khởi động hoặc khi module được nạp qua \texttt{insmod}/\texttt{modprobe}, lõi I2C tiến hành so khớp thuộc tính \texttt{compatible} trong Device Tree với bảng \texttt{of\_device\_id} của driver (ví dụ \texttt{"invensense,mpu6500"}). Nếu khớp thành công, hàm \texttt{probe()} của driver được gọi để cấp phát bộ nhớ, kiểm tra phần cứng và đăng ký dịch vụ; ngược lại, khi gỡ module hoặc tháo thiết bị, hàm \texttt{remove()} sẽ giải phóng phần cứng. Các API quản lý tài nguyên tự động họ \texttt{devm\_*} (như \texttt{devm\_iio\_device\_alloc()}, \texttt{devm\_request\_threaded\_irq()}) đảm bảo bộ nhớ và ngắt được thu hồi an toàn ngay cả khi \texttt{probe()} thất bại giữa chừng.
+
+\textbf{Device Tree} là cấu trúc dữ liệu dạng cây mô tả phần cứng không tự dò tìm được trên kiến trúc ARM. Từ tệp nguồn dạng văn bản (\texttt{.dts}/\texttt{.dtsi}), trình biên dịch \texttt{dtc} tạo ra tệp nhị phân \texttt{.dtb} để bootloader U-Boot nạp vào bộ nhớ khi khởi động nhân Linux. Trong Device Tree, các nút con như \texttt{mpu6500@68} được gắn dưới bộ điều khiển \texttt{\&i2c0} kèm địa chỉ \texttt{reg = <0x68>}, tần số bus \texttt{clock-frequency = <400000>} và tham chiếu ngắt \texttt{interrupt-parent = <\&pio>}. Đáng chú ý, mô hình driver Linux cho phép điều khiển động việc gắn kết thiết bị \texttt{0-0068} thông qua các tệp ảo \texttt{unbind} và \texttt{bind} tại \texttt{/sys/bus/i2c/drivers/<driver\_name>/}. Đây chính là cơ sở lý thuyết để hệ thống thực hiện hoán đổi trực tiếp giữa driver mainline \texttt{inv-mpu6050-i2c} và custom driver \texttt{mpu6500\_imudaq} trong bài kiểm thử so sánh A/B.
+
+\subsubsection{IIO Subsystem --- Khung chuẩn cho cảm biến trong Linux}
+
+\textit{Industrial I/O (IIO) Subsystem} là khung chuẩn của nhân Linux dành cho các thiết bị thu thập dữ liệu tương tự--số (ADC, DAC) và cảm biến vật lý (gia tốc kế, con quay hồi chuyển, áp suất). Thay vì tự định nghĩa một giao diện ký tự (\textit{character device}) tùy tiện kèm các lệnh \texttt{ioctl} không tương thích với công cụ chuẩn, việc viết driver tuân theo IIO mang lại hai đường giao tiếp chuẩn hóa với không gian người dùng:
+\begin{enumerate}
+    \item \textbf{Đọc đơn lẻ và cấu hình qua \texttt{sysfs} (\texttt{/sys/bus/iio/devices/\allowbreak iio:deviceX/}):} Các cấu trúc \texttt{struct iio\_chan\_spec} định nghĩa từng kênh đo (\texttt{IIO\_ACCEL} cho các trục X/Y/Z và \texttt{IIO\_CHAN\_SOFT\_TIMESTAMP} cho dấu thời gian), tự động sinh ra các tệp thuộc tính như \texttt{in\_accel\_x\_raw}, \texttt{in\_accel\_scale}, \texttt{in\_accel\_sampling\_frequency} và \texttt{sampling\_frequency\_available}~\cite{linux_iio}. Driver cũng bổ sung thuộc tính chẩn đoán riêng qua \texttt{IIO\_DEVICE\_ATTR\_RW} là bộ đếm \texttt{fifo\_overflow\_count}.
+    \item \textbf{Thu thập luồng tốc độ cao qua bộ đệm vòng \texttt{kfifo} (\texttt{/dev/iio:deviceX}):} Driver đăng ký hàng đợi vòng trong nhân thông qua \texttt{devm\_iio\_kfifo\_buffer\_setup()}. Mỗi lần có dữ liệu mới, driver đóng gói thành một khung dữ liệu (\textit{scan}) rồi gọi \texttt{iio\_push\_to\_buffers()}. Để thỏa mãn yêu cầu căn chỉnh bộ nhớ 8~byte cho biến dấu thời gian 64-bit (\texttt{s64 ts \_\_aligned(8)}), một bản ghi scan gồm 3 kênh gia tốc 16-bit (6~byte) bắt buộc phải có 2~byte đệm (\textit{padding}) trước trường timestamp 8~byte, tạo thành cấu trúc chuẩn kích thước 16~byte mỗi mẫu khi ứng dụng user-space đọc trực tiếp tệp nhị phân \texttt{/dev/iio:deviceX}.
+\end{enumerate}
+
+\subsubsection{Threaded IRQ --- Xử lý ngắt an toàn trong Kernel}
+
+Trong nhân Linux, quá trình đáp ứng ngắt phần cứng được chia làm hai tầng (\textit{two-half interrupt handling}) nhằm đảm bảo độ trễ phản hồi thấp nhưng vẫn thực thi được các tác vụ phức tạp:
+\begin{itemize}
+    \item \textbf{Tầng trên (\textit{Top-half / Hard IRQ}):} Thực thi ngay lập tức trong ngữ cảnh ngắt (\textit{interrupt context}) khi bộ điều khiển ngắt nhận tín hiệu điện từ chân vật lý (như cạnh lên trên chân \texttt{PA6}). Trong ngữ cảnh này, mọi thao tác gây ngủ (\textit{sleep}), cấp phát bộ nhớ có thể chờ hoặc gọi giao tiếp bus chậm như I2C đều bị nghiêm cấm.
+    \item \textbf{Tầng dưới (\textit{Bottom-half / Threaded IRQ}):} Thông qua hàm \texttt{devm\_request\_threaded\_irq()} với tham số hàm tầng trên bằng \texttt{NULL} và cờ \texttt{IRQF\_TRIGGER\_RISING | IRQF\_ONESHOT}, nhân Linux tự động tạo một luồng nhân chuyên trách (\textit{kernel thread}) để chạy hàm xử lý \texttt{mpu6500\_irq\_thread()}. Vì chạy trong ngữ cảnh tiến trình (\textit{process context}), hàm này được phép sử dụng khóa đồng bộ \texttt{mutex\_lock()} và thực hiện các giao dịch đọc I2C nhiều byte mà không làm treo CPU. Cờ \texttt{IRQF\_ONESHOT} đảm bảo đường ngắt \texttt{IRQ~45} được giữ che (\textit{masked}) cho đến khi luồng xử lý hoàn tất việc đọc FIFO và giải phóng trạng thái ngắt trên cảm biến.
+\end{itemize}
+
+Liên quan đến đặc tính điện của chân ngắt \texttt{INT} trên MPU6500, cảm biến hỗ trợ hai chế độ kích hoạt: chế độ chốt mức (\textit{latch mode}, giữ chân \texttt{INT} ở mức cao cho tới khi đọc thanh ghi \texttt{INT\_STATUS}) và chế độ xung ngắn 50~$\mu$s (\textit{pulse mode}). Khi kết hợp với ngắt cạnh lên (\texttt{IRQF\_TRIGGER\_RISING}), nếu dùng chế độ chốt mức mà một sự kiện ngắt phát sinh trước khi luồng xử lý kịp xóa cờ, chân \texttt{INT} sẽ giữ nguyên ở mức cao khiến bộ điều khiển GPIO không phát hiện được cạnh lên mới (\textit{interrupt stuck}). Do đó, việc cấu hình chế độ xung 50~$\mu$s kèm xóa ngắt khi đọc (\texttt{INT\_PIN\_CFG = 0x10}) kết hợp đọc xả \texttt{INT\_STATUS} trước khi bật buffer là cơ sở lý thuyết quan trọng đảm bảo luồng ngắt vận hành liên tục.
+
+\subsubsection{Kiến trúc Yocto Project, chỉ số rung động $RMS_{3D}$ và phân tích phổ FFT 1$\times$}
+
+\textbf{Yocto Project}~\cite{yocto_scarthgap,vasquez_2025} không phải là một bản phân phối Linux cài đặt sẵn mà là một khung công cụ mã nguồn mở (\textit{build framework}) cho phép xây dựng bản phân phối Embedded Linux tùy biến từ mã nguồn. Kiến trúc của Yocto dựa trên năm thành phần cốt lõi:
+\begin{enumerate}
+    \item \textbf{Poky và BitBake:} Poky là hệ thống tham chiếu chứa trình lập lịch tác vụ \textit{BitBake} cùng các lớp metadata chuẩn để tải mã nguồn, vá lỗi, biên dịch chéo và đóng gói phần mềm.
+    \item \textbf{Layer (\texttt{meta-*}):} Cơ chế phân tầng cấu hình theo chức năng; đồ án kết hợp các layer nền tảng (\texttt{poky}, \texttt{meta-openembedded}, \texttt{meta-arm}, \texttt{meta-sunxi}~\cite{meta_sunxi}) cùng layer tự xây dựng \texttt{meta-imudaq} nhằm cô lập mã nguồn tùy biến mà không sửa đổi trực tiếp mã nguồn BSP gốc.
+    \item \textbf{Recipe (\texttt{.bb} và \texttt{.bbappend}):} Tệp mô tả quy trình lấy mã nguồn (\texttt{SRC\_URI}), phụ thuộc thư viện, biên dịch và cài đặt cho một gói phần mềm hoặc ứng dụng cụ thể (như \texttt{mpu6500-imudaq\_1.0.bb} cho kernel driver và \texttt{imu-collector\_1.0.bb} cho tiện ích thu thập).
+    \item \textbf{MACHINE:} Biến xác định cấu hình phần cứng mục tiêu (\texttt{MACHINE = "orange-pi-zero"}), qua đó \texttt{meta-sunxi} tự động chọn đúng tệp cấu hình U-Boot (\texttt{orangepi\_zero\_defconfig}) và Device Tree (\texttt{sun8i-h2-plus-orangepi-zero.dtb}).
+    \item \textbf{IMAGE:} Recipe định nghĩa danh sách các gói phần mềm được cài vào hệ thống tệp gốc (\textit{rootfs}) để tạo ảnh đĩa khởi động \texttt{.wic.gz} hoàn chỉnh (\texttt{imudaq-image.bb}).
+\end{enumerate}
+
+\textbf{Phân tích rung động miền thời gian ($RMS_{3D}$) và miền tần số (FFT 1$\times$):} Tín hiệu gia tốc thu được từ cảm biến chứa cả thành phần tĩnh (gia tốc trọng trường $1g$ phân bổ lên ba trục tùy theo góc lắp đặt trên thân quạt) và thành phần dao động cơ học quanh vị trí cân bằng. Để đánh giá cường độ rung tổng thể độc lập với hướng gắn cảm biến, hệ thống tính \textbf{giá trị hiệu dụng ba trục đã khử thành phần một chiều ($RMS_{3D}$)} trên từng cửa sổ không chồng lấn độ dài $N$ mẫu (cửa sổ 1~giây):
+\begin{equation}
+RMS_{3D} = \sqrt{\frac{1}{N}\sum_{i=1}^{N}\left[(a_{xi}-\bar{a}_x)^2 + (a_{yi}-\bar{a}_y)^2 + (a_{zi}-\bar{a}_z)^2\right]}
+\end{equation}
+trong đó $(a_{xi}, a_{yi}, a_{zi})$ là giá trị gia tốc ba trục tại mẫu thứ $i$ (đơn vị $g$), và $(\bar{a}_x, \bar{a}_y, \bar{a}_z)$ là giá trị trung bình của từng trục trong cửa sổ nhằm loại bỏ thành phần tĩnh (DC removal).
+
+Tuy nhiên, theo cơ học chẩn đoán máy quay~\cite{randall_2021,scheffer_2004}, $RMS_{3D}$ gộp chung năng lượng của mọi dải tần (bao gồm nhiễu khí động học của gió và dao động vỏ nhựa ở chế độ chạy bình thường), nên đôi khi khoảng cách giữa trạng thái bình thường và lệch tâm nhẹ trong miền thời gian tương đối hẹp. Khi một khối lượng lệch tâm $m$ xuất hiện tại bán kính $r$ trên cánh quạt quay với tốc độ góc $\omega = 2\pi f_{1\times}$, lực ly tâm $F = m r \omega^2$ tác động tuần hoàn đúng một lần mỗi vòng quay, tạo ra \textbf{đỉnh phổ nổi bật tại tần số quay cơ bản $1\times$ ($f_{1\times} = \text{RPM}/60$)} cùng các họa âm bậc cao ($2\times, 3\times$) khi biên độ rung lớn gây phi tuyến kết cấu~\cite{scheffer_2004}. Với tần số lấy mẫu thực $\approx 203.4$~Hz, tần số Nyquist đạt $\approx 101.7$~Hz~\cite{oppenheim_2009}, dư sức bao phủ dải tần quay của quạt dân dụng/công nghiệp nhỏ ($\sim 15\text{--}25$~Hz tương ứng 900--1,500~RPM) cùng các họa âm $2\times, 3\times$. Bằng cách nhân tín hiệu đã khử DC với cửa sổ Hann $w[n]$ (hệ số khuếch đại đồng bộ $CG = \frac{1}{N}\sum w[n] = 0.5$) để giảm rò phổ rồi áp dụng biến đổi Fourier nhanh một phía (\texttt{rfft}), biên độ phổ gia tốc 3D tại vạch tần số $f_k$ được xác định theo:
+\begin{equation}
+A_{3D}(f_k) = \frac{2}{N \cdot CG}\sqrt{\left|X_x[k]\right|^2 + \left|X_y[k]\right|^2 + \left|X_z[k]\right|^2}
+\end{equation}
+Giá trị cực đại $A_{1\times} = \max_{f_k \in [15, 25]\text{~Hz}} A_{3D}(f_k)$ giúp khuếch đại rõ rệt độ tương phản giữa trạng thái bình thường và lệch tâm cánh quạt.
+
+\textit{Lưu ý về chuẩn mực tham chiếu công nghiệp:} Trong tài liệu tham khảo~\cite{iso_20816}, tiêu chuẩn \texttt{ISO~20816-3} áp dụng cho máy công nghiệp công suất danh định $> 15$~kW và đánh giá bốn vùng mức độ rung (A/B/C/D) theo \textbf{vận tốc rung hiệu dụng (mm/s)}. Do mô hình thực nghiệm trong đồ án sử dụng quạt cỡ nhỏ và đo trực tiếp \textbf{gia tốc rung ($g$)} mà chưa tích phân sang vận tốc, \texttt{ISO~20816-3} chỉ đóng vai trò \textbf{tham chiếu định tính} về nguyên lý phân cấp cảnh báo nhiều ngưỡng (Tắt --- Bình thường --- Lệch nhẹ --- Lệch nhiều qua bộ ngưỡng $T_0, T_1, T_2$), không ánh xạ trực tiếp giá trị đo của đồ án sang các vùng A/B/C/D của tiêu chuẩn này.
