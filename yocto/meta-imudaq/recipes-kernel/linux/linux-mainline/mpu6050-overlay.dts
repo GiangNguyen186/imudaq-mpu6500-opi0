@@ -1,0 +1,19 @@
+/dts-v1/;
+/plugin/;
+
+/{
+    compatible = "allwinner,sun8i-h3";
+
+    fragment@0 {
+        target = <&i2c0>;
+        __overlay__ {
+            status = "okay";
+            clock-frequency = <400000>;
+
+            mpu6050@68 {
+                compatible = "invensense,mpu6050";
+                reg = <0x68>;
+            };
+        };
+    };
+};

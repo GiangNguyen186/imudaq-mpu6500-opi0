@@ -1,0 +1,521 @@
+\section{PHƯƠNG PHÁP VÀ HƯỚNG GIẢI QUYẾT}
+
+Khi đặc tả phần cứng và cơ sở lý thuyết đã được xác lập, thách thức tiếp theo nằm ở việc tổ chức thiết kế một hệ thống gồm nhiều tầng phụ thuộc chặt chẽ lẫn nhau --- từ đấu nối mạch điện, Device Tree, kernel driver, ảnh hệ điều hành Yocto đến kịch bản kiểm thử --- sao cho dễ cô lập lỗi, tái lập được môi trường và đánh giá hiệu năng một cách sòng phẳng với driver mainline. Để giải quyết yêu cầu này, đồ án áp dụng chiến lược triển khai từ dưới lên (\textit{Bottom-Up}, Mục~3.1) trên khung kiến trúc phân tầng tách bạch biên -- trạm (Mục~3.2), đi sâu thiết kế kỹ thuật tại từng tầng cùng phương án đối chứng A/B (Mục~3.3) và làm rõ luồng dữ liệu xuyên suốt từ phần cứng cảm biến tới phần mềm chẩn đoán (Mục~3.4).
+
+\subsection{Hướng tiếp cận Bottom-Up}
+
+Nếu ở Chương~1 bài toán được đặt vấn đề theo hướng \textit{Top-Down} --- đi từ nhu cầu giám sát rung động động cơ quay và quạt công nghiệp tới yêu cầu khắc phục các khuyết điểm của driver sẵn có --- thì trong quá trình hiện thực kỹ thuật, đồ án áp dụng chặt chẽ phương pháp \textbf{tiếp cận từ dưới lên (\textit{Bottom-Up})}. Cách tiếp cận này giúp cô lập lỗi ở từng tầng độc lập, đảm bảo tầng dưới hoạt động ổn định trước khi xây dựng tầng kế tiếp:
+
+\begin{enumerate}
+    \item \textbf{Pha 1 --- Bring-up phần cứng và chuẩn hóa Layer Yocto nền tảng:} Xác minh đúng biến thể SoC \texttt{allwinner,sun8i-h2-plus} trên bo mạch Orange Pi Zero từ ảnh Linux nền (\texttt{6.6.85}), chuẩn hóa cấu hình thành layer \texttt{meta-imudaq} và ảnh \texttt{imudaq-image} (kế thừa \texttt{core-image-base} trên Yocto Scarthgap), kiểm chứng khả năng khởi động qua Debug UART (\texttt{J3}), mạng Ethernet/SSH và xác nhận nhận diện cảm biến MPU6500 tại địa chỉ \texttt{0x68} trên bus \texttt{i2c-0}.
+    \item \textbf{Pha 2 --- Device Tree và Custom Kernel Driver:} Tách tùy biến dự án vào layer riêng \texttt{meta-imudaq}, khai báo node \texttt{mpu6500@68} kèm chân ngắt \texttt{PA6} vào Device Tree, sau đó xây dựng \texttt{mpu6500\_imudaq} tăng dần theo các mốc: nhận diện \texttt{WHO\_AM\_I = 0x70} $\rightarrow$ chuẩn hóa giao diện IIO (\texttt{sysfs}) $\rightarrow$ xử lý ngắt luồng (\textit{Threaded IRQ}) $\rightarrow$ đọc FIFO theo lô, nội suy timestamp monotonic và đếm tràn \texttt{fifo\_overflow\_count}.
+    \item \textbf{Pha 3 --- Đường ống thu thập user-space và đóng gói Yocto:} Phát triển tiện ích thu thập nhị phân từ \texttt{/dev/iio:device0} xuất chuẩn CSV (\texttt{imu-capture.py}), kiểm thử truyền qua SSH pipe và đóng gói trọn vẹn cả driver lẫn ứng dụng thành gói \texttt{mpu6500-imudaq} và \texttt{imu-collector} trong ảnh đĩa khởi động \texttt{imudaq-image}.
+    \item \textbf{Pha 4 --- Ứng dụng giám sát quạt và đối chứng hiệu năng A/B:} Xây dựng phần mềm phân tích trên máy trạm Fedora (\texttt{fan\_monitor.py}) với dữ liệu thực nghiệm từ quạt thật, đồng thời thiết lập quy trình chuyển nóng \texttt{unbind}/\texttt{bind} để đối chứng định lượng giữa \texttt{mpu6500\_imudaq} và \texttt{inv-mpu6050-i2c}.
+\end{enumerate}
+
+\subsection{Kiến trúc tổng thể hệ thống}
+
+Hệ thống được phân chia thành bốn tầng chức năng tách biệt giữa thiết bị biên (\textit{Edge} --- Orange Pi Zero) và máy trạm phân tích (\textit{Host} --- Fedora Workstation), được tóm tắt trong Bảng~\ref{tab:ch3_arch_layers}.
+
+\begin{table}[H]
+\centering
+\caption{Kiến trúc phân tầng tổng thể của hệ thống IMU-DAQ}
+\label{tab:ch3_arch_layers}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{3.6cm} >{\raggedright\arraybackslash}p{4.2cm} >{\raggedright\arraybackslash}p{7.2cm}@{}}
+\toprule
+\textbf{Tầng kiến trúc} & \textbf{Thành phần thực thi} & \textbf{Chức năng và giao tiếp chính} \\
+\midrule
+\textbf{Tầng 1: Phần cứng \& Device Tree} & Orange Pi Zero (H2+), MPU6500 (\texttt{0x68}), \texttt{mpu6050-node.dtsi} & Kết nối 5 dây qua bus \texttt{i2c-0} (400~kHz) và ngắt cứng \texttt{PA6} (\texttt{IRQ~45}); mô tả phần cứng cho nhân Linux. \\
+\midrule
+\textbf{Tầng 2: Nhân Linux \& Yocto OS} & \texttt{mpu6500\_imudaq.ko}, \texttt{inv-mpu6050-i2c}, \texttt{meta-imudaq} & Khởi tạo cảm biến, xử lý ngắt hai tầng, đọc lô FIFO 512~byte, nội suy timestamp và đẩy mẫu vào IIO \texttt{kfifo} buffer; hỗ trợ chuyển đổi A/B. \\
+\midrule
+\textbf{Tầng 3: Thu thập ở User-space} & \texttt{/usr/bin/\allowbreak imu-capture} (\texttt{imu-capture.py}), \texttt{imu-bench-\allowbreak capture.py} & Cấu hình tham số qua \texttt{sysfs}, đọc nhị phân bản ghi 16~byte từ \texttt{/dev/iio:deviceX}, quy đổi đơn vị $g$ và xuất CSV qua tệp hoặc luồng SSH. \\
+\midrule
+\textbf{Tầng 4: Phân tích trên Máy trạm} & \texttt{fan\_monitor.py}, \texttt{fan\_fft\_eval.py}, \texttt{qc\_analyzer.py}, \texttt{thresholds.json} & Tính $RMS_{3D}$ khử DC (1~giây), phổ FFT 1$\times$ và kiểm định chéo 5-Fold CV cho 4 trạng thái quạt; phân tích Timestamp Jitter chuẩn hóa, ECDF và CPU từ benchmark A/B. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Hình~\ref{fig:ch3_arch_diagram} minh họa trực quan mối liên kết giữa bốn tầng chức năng và ranh giới triển khai giữa thiết bị biên Orange Pi Zero với máy trạm phân tích Fedora.
+
+\begin{figure}[H]
+\centering
+\resizebox{0.98\textwidth}{!}{%
+\begin{tikzpicture}[
+    font=\footnotesize,
+    box/.style={draw=black, thick, rounded corners=2pt, fill=white, align=center, inner sep=5pt, minimum height=1.0cm},
+    group/.style={draw=black, dashed, rounded corners=3pt, inner xsep=9pt, inner ysep=11pt},
+    arr/.style={-{Stealth[length=2.3mm]}, thick, draw=black},
+    darr/.style={-{Stealth[length=2.1mm]}, thick, dashed, draw=black}
+]
+    % Layer 1: Hardware
+    \node[box] (mpu) {\textbf{Cảm biến MPU6500}\\(\texttt{0x68}, \texttt{WHO\_AM\_I=0x70})\\FIFO 512~B, 3 trục $\pm 4g$};
+    \node[box, right=1.8cm of mpu] (opi) {\textbf{Orange Pi Zero}\\SoC Allwinner H2+\\(\texttt{i2c-0} 400~kHz, \texttt{PA6/IRQ~45})};
+
+    % Layer 2: Kernel
+    \node[box, above=1.25cm of mpu, xshift=0.3cm] (cust) {\textbf{Custom Driver}\\\texttt{mpu6500\_imudaq.ko}\\(505 LOC, \texttt{kfifo}, \texttt{overflow})};
+    \node[box, right=0.8cm of cust] (mainl) {\textbf{Mainline Driver}\\\texttt{inv-mpu6050-i2c}\\(3,969 LOC, đối chứng A/B)};
+    \node[box, minimum width=9.2cm, above=0.65cm of $(cust.north)!0.5!(mainl.north)$] (iio) {\textbf{Linux IIO Subsystem \& Device Tree (\texttt{mpu6500@68})}\\\texttt{/dev/iio:deviceX} (khung 16~B) \quad|\quad \texttt{/sys/bus/iio/devices/...} (\texttt{sysfs})};
+
+    % Layer 3: Edge Userspace
+    \node[box, minimum width=9.2cm, above=1.15cm of iio] (edgeapp) {\textbf{Tầng User-space trên Bo mạch (Yocto \texttt{imudaq-image})}\\\texttt{/usr/bin/imu-capture} \quad|\quad \texttt{switch\_driver.sh} \quad|\quad \texttt{imu-bench-capture.py}};
+
+    % Grouping boxes (Edge side)
+    \node[group, fit=(mpu)(opi)] (g_hw) {};
+    \node[fill=white, font=\scriptsize\bfseries, inner sep=2pt, anchor=west] at ($(g_hw.south west)+(0.25,0)$) {Tầng 1: Phần cứng \& Kết nối 5 dây};
+
+    \node[group, fit=(cust)(mainl)(iio)] (g_kern) {};
+    \node[fill=white, font=\scriptsize\bfseries, inner sep=2pt, anchor=west] at ($(g_kern.north west)+(0.25,0)$) {Tầng 2: Không gian Nhân Linux (\texttt{6.6.85})};
+
+    \node[group, fit=(edgeapp)] (g_user) {};
+    \node[fill=white, font=\scriptsize\bfseries, inner sep=2pt, anchor=west] at ($(g_user.north west)+(0.25,0)$) {Tầng 3: Thu thập Biên (Edge)};
+
+    % Layer 4: Host Workstation placed strictly to the right of g_user
+    \node[box, align=left, right=2.1cm of g_user.north east, anchor=north west, yshift=-0.35cm] (host) {
+        \textbf{Máy trạm Fedora (\texttt{imu-daq-host})}\\[4pt]
+        $\bullet$ \texttt{run\_ab\_benchmark.sh} (24 lượt)\\
+        $\bullet$ \texttt{qc\_analyzer.py} (Jitter, ECDF)\\
+        $\bullet$ \texttt{fan\_monitor.py} ($RMS_{3D}$ 1~s)\\
+        $\bullet$ \texttt{fan\_fft\_eval.py} (FFT 1$\times$, 5-Fold CV)
+    };
+    \node[group, fit=(host)] (g_host) {};
+    \node[fill=white, font=\scriptsize\bfseries, inner sep=2pt, anchor=west] at ($(g_host.north west)+(0.25,0)$) {Tầng 4: Phân tích (Host)};
+
+    % Arrows
+    \draw[arr] (mpu.east) -- node[above, font=\scriptsize]{\texttt{SDA/SCL}} node[below, font=\scriptsize]{\texttt{INT$\to$PA6}} (opi.west);
+    \draw[arr] (opi.north) -- (cust.south);
+    \draw[darr] (opi.north) -- (mainl.south);
+    \draw[arr] (cust.north) -- (cust.north |- iio.south);
+    \draw[darr] (mainl.north) -- (mainl.north |- iio.south);
+    \draw[arr] ($(iio.north)+(1.5,0)$) -- node[right, fill=white, inner sep=1.5pt, font=\scriptsize]{16~B/mẫu \& \texttt{sysfs}} ($(edgeapp.south)+(1.5,0)$);
+    \draw[arr] (edgeapp.east) -- node[above, font=\scriptsize]{Ethernet SSH} node[below, font=\scriptsize]{CSV Pipe} (host.west |- edgeapp.east);
+\end{tikzpicture}%
+}
+\vspace{0.35cm}
+\caption{Sơ đồ khối kiến trúc bốn tầng và luồng dữ liệu đầu cuối của hệ thống IMU-DAQ}
+\label{fig:ch3_arch_diagram}
+\end{figure}
+
+\subsection{Giải pháp kỹ thuật chi tiết từng tầng}
+
+\subsubsection{Tầng phần cứng, Device Tree và đóng gói Yocto}
+
+\textbf{Sơ đồ đấu nối phần cứng 5 dây:} Để đảm bảo giao tiếp I2C ở tốc độ Fast Mode 400~kHz và kích hoạt đúng ngắt cứng \texttt{IRQ~45}, module MPU6500 được kết nối với thanh header 26 chân của Orange Pi Zero theo Bảng~\ref{tab:ch3_wiring}. Chân \texttt{AD0} được để trống (mạch module có sẵn điện trở kéo xuống GND) nên cảm biến nhận địa chỉ I2C cố định là \texttt{0x68}. Để phục vụ gỡ lỗi và giám sát kernel độc lập với mạng Ethernet, ba chân Debug UART tại cổng \texttt{J3} (\texttt{GND}, \texttt{RX}, \texttt{TX}) được nối chéo tới bộ chuyển đổi USB-UART (3.3~V, baudrate 115200).
+
+\begin{table}[H]
+\centering
+\caption{Bảng ánh xạ kết nối phần cứng 5 dây giữa MPU6500 và Orange Pi Zero}
+\label{tab:ch3_wiring}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{2.6cm} >{\raggedright\arraybackslash}p{3.6cm} >{\raggedright\arraybackslash}p{3.8cm} >{\raggedright\arraybackslash}p{5.0cm}@{}}
+\toprule
+\textbf{Chân MPU6500} & \textbf{Chân Header 26-pin} & \textbf{Chân SoC (H2+)} & \textbf{Chức năng tín hiệu} \\
+\midrule
+\texttt{VCC} & Pin~1 & \texttt{3.3V} (\texttt{VCC-IO}) & Cấp nguồn 3.3~V (nhánh \texttt{SY8008B}) \\
+\midrule
+\texttt{GND} & Pin~6 & \texttt{GND} & Mass chung cho nguồn và tín hiệu \\
+\midrule
+\texttt{SDA} & Pin~3 & \texttt{PA12} (\texttt{TWI0\_SDA}) & Đường dữ liệu hai chiều bus \texttt{i2c-0} \\
+\midrule
+\texttt{SCL} & Pin~5 & \texttt{PA11} (\texttt{TWI0\_SCK}) & Đường xung nhịp 400~kHz bus \texttt{i2c-0} \\
+\midrule
+\texttt{INT} & Pin~7 & \texttt{PA6} (\texttt{EINT6 / IRQ~45}) & Ngắt cứng kích hoạt đọc FIFO \\
+\midrule
+\texttt{AD0, XDA, XCL, FSYNC} & Không nối & --- & Tự kéo \texttt{AD0} xuống GND (địa chỉ \texttt{0x68}) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Trong kịch bản thực nghiệm trên thiết bị thật, module cảm biến MPU6500 được dán cố định chắc chắn vào thân bầu quạt (Hình~\ref{fig:ch3_hw_setup}a), còn bo mạch Orange Pi Zero cùng kết nối Ethernet và mạch Debug UART được gắn gọn bên hông thân quạt (Hình~\ref{fig:ch3_hw_setup}b) nhằm hạn chế lực kéo làm lỏng đầu nối dây tín hiệu khi quạt vận hành ở mức rung mạnh.
+
+\begin{figure}[H]
+\centering
+\begin{minipage}[b]{0.47\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{image/fixed_imu.jpg}
+    \par\vspace{4pt}\small (a) Cố định cảm biến MPU6500 và 5 dây nối lên bầu quạt
+\end{minipage}
+\hfill
+\begin{minipage}[b]{0.47\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{image/fixed_opi.jpg}
+    \par\vspace{4pt}\small (b) Cố định Orange Pi Zero, cáp LAN và cổng Debug UART
+\end{minipage}
+\vspace{1cm}
+\caption{Mô hình lắp đặt phần cứng thực tế trên động cơ quạt}
+\label{fig:ch3_hw_setup}
+\end{figure}
+
+\textbf{Cấu hình Device Tree:} Thay vì chỉnh sửa trực tiếp mã nguồn BSP \texttt{meta-sunxi} hoặc dùng Device Tree Overlay lúc khởi động (tệp nháp kế thừa \texttt{mpu6050-overlay.dts} vốn viết cho \texttt{sun8i-h3} và chưa có ngắt \texttt{PA6} được giữ lại làm tham khảo và không đưa vào build), toàn bộ khai báo ngoại vi chính thức được đặt trong tệp \texttt{mpu6050-node.dtsi} thuộc \texttt{meta-imudaq/recipes-kernel/linux/linux-mainline/} (node định nghĩa bên trong dành riêng cho cảm biến MPU6500 tại \texttt{0x68}) và chèn tĩnh vào cuối tệp \texttt{sun8i-h2-plus-orangepi-zero.dts} thông qua \texttt{do\_configure:prepend()} của \texttt{linux-mainline\_\%.bbappend}:
+\begin{lstlisting}[style=termstyle]
+&i2c0 {
+    status = "okay";
+    clock-frequency = <400000>;
+    mpu6500@68 {
+        compatible = "invensense,mpu6500";
+        reg = <0x68>;
+        interrupt-parent = <&pio>;
+        interrupts = <0 6 1>; /* Port A, pin 6 (PA6), rising edge */
+    };
+};
+\end{lstlisting}
+Thông số \texttt{<0 6 1>} chỉ định bộ điều khiển \texttt{\&pio} gán chân Port~A số~6 kích hoạt theo cạnh lên (\texttt{IRQ\_TYPE\_EDGE\_RISING}), được nhân Linux ánh xạ thành ngắt số \texttt{45}.
+
+\textbf{Tổ chức Layer Yocto \texttt{meta-imudaq}:} Toàn bộ cấu hình hệ điều hành nhúng được xây dựng trên nhánh \textit{Scarthgap} (Yocto 5.0 LTS) với mục tiêu \texttt{MACHINE = "orange-pi-zero"} và độ ưu tiên layer \texttt{BBFILE\_PRIORITY = "6"}. Layer \texttt{meta-imudaq} tích hợp đồng thời cả ba thành phần cốt lõi:
+\begin{itemize}
+    \item \texttt{recipes-kernel/linux/}: Tệp \texttt{linux-mainline\_\%.bbappend}, \texttt{mpu6050.cfg} (bật \texttt{CONFIG\_IIO}, \texttt{CONFIG\_IIO\_BUFFER}, \texttt{CONFIG\_INV\_MPU6050\_I2C=y} để giữ driver mainline làm đối chứng) và \texttt{mpu6050-node.dtsi}.
+    \item \texttt{recipes-kernel/mpu6500-imudaq/}: Recipe \texttt{mpu6500-imudaq\_1.0.bb} sử dụng lớp \texttt{inherit module} cùng \texttt{Makefile} chuẩn để biên dịch chéo out-of-tree module \texttt{mpu6500\_imudaq.ko} vào \texttt{/lib/modules/6.6.85/updates/}.
+    \item \texttt{recipes-apps/imu-collector/} và \texttt{recipes-core/images/}: Recipe \texttt{imu-collector\_1.0.bb} phụ thuộc \texttt{python3-core}, cài đặt \texttt{imu-capture.py} thành tệp thực thi \texttt{/usr/bin/imu-capture}; còn \texttt{imudaq-image.bb} kế thừa \texttt{core-image-base.bb} và cài đặt \texttt{i2c-tools}, \texttt{python3-core}, \texttt{kernel-modules}, \texttt{mpu6500-imudaq} cùng \texttt{imu-collector} (kết hợp cấu hình hệ thống từ \texttt{local.conf} gồm \texttt{SERIAL\_CONSOLES = "115200;ttyS0"}, \texttt{KERNEL\_DEVICETREE}, \texttt{ssh-server-openssh}, \texttt{libgpiod}, \texttt{libiio}, \texttt{python3}, \texttt{git}, \texttt{nano}) để đóng gói thành ảnh khởi động \texttt{.wic.gz}.
+\end{itemize}
+
+\subsubsection{Tầng Linux Kernel Driver}
+
+Custom driver được hiện thực trong hai tệp mã nguồn \texttt{mpu6500\_imudaq.h} và \texttt{mpu6500\_imudaq.c} thuộc thư mục \texttt{meta-imudaq/recipes-kernel/mpu6500-imudaq/files/} (giấy phép \texttt{GPL-2.0-only}), tập trung giải quyết ba nhiệm vụ kỹ thuật trọng tâm:
+
+\textbf{1. Khởi tạo, cấu trúc khung mẫu và xác thực phần cứng (\texttt{mpu6500\_imudaq\_probe}, \texttt{mpu6500\_hw\_init}):}
+\begin{itemize}
+    \item Kiểm tra năng lực của bộ điều khiển I2C adapter (\texttt{I2C\_FUNC\_SMBUS\_BYTE\_DATA | I2C\_FUNC\_SMBUS\_I2C\_BLOCK}) và xác nhận \texttt{client->irq} đã được gán từ Device Tree.
+    \item Đọc thanh ghi \texttt{WHO\_AM\_I} (\texttt{0x75}); nếu khác giá trị \texttt{0x70}, driver trả về \texttt{-ENODEV} để loại trừ lỗi phần cứng hoặc sai cảm biến.
+    \item Trong \texttt{mpu6500\_hw\_init()}: gửi lệnh reset chip (\texttt{PWR\_MGMT\_1 = 0x80}, trễ 100~ms), chọn nguồn xung PLL (\texttt{0x01}, trễ 20~ms), ghi \texttt{PWR\_MGMT\_2 = 0x07} để tắt 3 trục gyroscope (chỉ giữ hoạt động 3 trục gia tốc kế), đặt dải đo $\pm 4g$ (\texttt{ACCEL\_CONFIG = 0x08}), đặt bộ lọc DLPF mức 184~Hz (\texttt{CONFIG = 0x01}, nội 1~kHz), chia tần mặc định 500~Hz theo công thức \texttt{div = (1000 / rate) - 1}.
+    \item Cấu hình chân ngắt \texttt{INT\_PIN\_CFG = 0x10} (\texttt{MPU6500\_BIT\_INT\_ANYRD\_2CLR}): phát xung ngắn 50~$\mu$s mức cao (active-high, push-pull) và xóa trạng thái ngắt khi đọc thanh ghi bất kỳ, đồng thời tắt \texttt{INT\_ENABLE = 0x00} và đọc xả \texttt{INT\_STATUS} lúc khởi tạo để tránh kẹt mức cao trước khi người dùng mở buffer.
+\end{itemize}
+
+Đoạn mã dưới đây trích từ \texttt{mpu6500\_imudaq.c} thể hiện cấu trúc trạng thái thiết bị cùng khung dữ liệu \texttt{scan} căn chỉnh đúng 16~byte (3 kênh gia tốc 16-bit Big-Endian + 2~byte đệm + dấu thời gian 64-bit) và bộ đếm nguyên tử \texttt{fifo\_overflow\_count}:
+
+\begin{lstlisting}[style=cstyle, firstnumber=17]
+struct mpu6500_imudaq_data {
+    struct i2c_client *client;
+    struct mutex lock;
+    u32 sample_rate;
+    atomic64_t fifo_overflow_count; /* Bo dem nguyen tu giam sat tran FIFO */
+    /* 3x s16 (6 bytes) + 2 bytes padding + s64 timestamp = 16 bytes */
+    struct {
+        s16 channels[3];
+        s64 ts __aligned(8);
+    } scan;
+};
+
+static const struct iio_chan_spec mpu6500_channels[] = {
+    MPU6500_ACCEL_CHANNEL(X, MPU6500_SCAN_ACCEL_X),
+    MPU6500_ACCEL_CHANNEL(Y, MPU6500_SCAN_ACCEL_Y),
+    MPU6500_ACCEL_CHANNEL(Z, MPU6500_SCAN_ACCEL_Z),
+    IIO_CHAN_SOFT_TIMESTAMP(MPU6500_SCAN_TIMESTAMP),
+};
+\end{lstlisting}
+
+\textbf{2. Xử lý ngắt hai tầng và đọc FIFO theo lô (\texttt{mpu6500\_irq\_thread}):}
+\begin{itemize}
+    \item Driver đăng ký luồng xử lý ngắt qua \texttt{devm\_request\_threaded\_irq(..., NULL, mpu6500\_irq\_thread, IRQF\_TRIGGER\_RISING | IRQF\_ONESHOT, ...)} và đồng bộ mọi giao dịch I2C bằng \texttt{mutex\_lock(\&data->lock)}.
+    \item Khi ngắt \texttt{IRQ~45} kích hoạt, hàm thread đọc \texttt{INT\_STATUS} (\texttt{0x3A}). Nếu phát hiện bit tràn \texttt{MPU6500\_BIT\_FIFO\_OFLOW\_INT} (\texttt{0x10}), hoặc sau khi đọc 2~byte \texttt{FIFO\_COUNTH/L} thấy \texttt{fifo\_count > 512}, driver lập tức tăng bộ đếm nguyên tử \texttt{atomic64\_inc(\&data->fifo\_overflow\_count)}, gọi \texttt{mpu6500\_reset\_fifo()} để dọn sạch bộ đệm và đọc xả \texttt{INT\_STATUS} nhằm phục hồi luồng thu thập.
+    \item Nếu hợp lệ, \texttt{fifo\_count} được làm tròn xuống bội số của 6~byte (\texttt{fifo\_count -= fifo\_count \% 6}) để bảo toàn tính nguyên vẹn của bộ 3 trục X/Y/Z. Sau đó, vòng lặp đọc lô từ thanh ghi \texttt{FIFO\_R\_W} (\texttt{0x74}) theo từng đoạn tối đa \texttt{I2C\_SMBUS\_BLOCK\_MAX = 32}~byte.
+    \item Cuối cùng, driver lấy mốc thời gian đơn điệu \texttt{now\_ns = iio\_get\_time\_ns(indio\_dev)}, tính chu kỳ mẫu \texttt{dt\_ns = div\_s64(1000000000LL, data->sample\_rate)}, nội suy ngược dấu thời gian cho từng mẫu thứ $i$ trong lô:
+    \begin{equation}
+    t_i = \text{now\_ns} - (\text{num\_samples} - 1 - i) \times \text{dt\_ns}
+    \end{equation}
+    rồi sao chép vào cấu trúc căn chỉnh 16~byte (\texttt{s16 channels[3]} + 2~byte đệm + \texttt{s64 ts \_\_aligned(8)}) và đẩy thẳng vào bộ đệm \texttt{kfifo} qua \texttt{iio\_push\_to\_buffers(indio\_dev, \&data->scan)}.
+\end{itemize}
+
+Lưu đồ xử lý chi tiết của \texttt{mpu6500\_irq\_thread()} được biểu diễn trên Hình~\ref{fig:ch3_irq_flowchart}, đi kèm trích đoạn mã nguồn thực thi thực tế ngay bên dưới.
+
+\begin{figure}[H]
+\centering
+\resizebox{0.92\textwidth}{!}{%
+\begin{tikzpicture}[
+    node distance=0.45cm and 0.9cm,
+    font=\footnotesize,
+    proc/.style={draw=black, thick, rectangle, fill=white, align=center, minimum width=4.6cm, inner sep=4pt},
+    term/.style={draw=black, thick, rounded corners=8pt, fill=white, align=center, minimum width=3.8cm, inner sep=4pt},
+    dec/.style={draw=black, thick, diamond, aspect=2.6, fill=white, align=center, inner sep=2pt},
+    arr/.style={-{Stealth[length=2.2mm]}, thick, draw=black}
+]
+    \node[term] (start) {\textbf{IRQ~45 kích hoạt} (\texttt{mpu6500\_irq\_thread})};
+    \node[proc, below=of start] (lock) {\texttt{mutex\_lock(\&data->lock)}\\Đọc \texttt{INT\_STATUS} (\texttt{0x3A})};
+    \node[dec, below=of lock] (ov1) {\texttt{INT\_STATUS \& 0x10}?\\(FIFO Overflow)};
+    \node[proc, below=of ov1] (cnt) {Đọc 2~byte \texttt{FIFO\_COUNTH/L} (\texttt{0x72})\\Kiểm tra \texttt{fifo\_count}};
+    \node[dec, below=of cnt] (ov2) {\texttt{fifo\_count > 512}?\\hoặc \texttt{< 6}?};
+    \node[proc, below=of ov2] (read) {Làm tròn xuống bội số 6~byte\\Vòng lặp đọc \texttt{FIFO\_R\_W} từng khối $\le 32$~B};
+    \node[proc, below=of read] (push) {\texttt{now\_ns = iio\_get\_time\_ns()}\\Nội suy lùi $t_i$, gọi \texttt{iio\_push\_to\_buffers()}};
+    \node[term, below=of push] (end) {\texttt{mutex\_unlock(\&data->lock)} $\to$ \texttt{IRQ\_HANDLED}};
+
+    % Overflow recovery branch on right
+    \node[proc, right=1.35cm of cnt, minimum width=4.4cm] (recov) {\textbf{Nhánh phục hồi tràn FIFO}\\1. \texttt{atomic64\_inc(fifo\_overflow\_count)}\\2. \texttt{mpu6500\_reset\_fifo(data)}\\3. Đọc xả \texttt{INT\_STATUS}};
+
+    \draw[arr] (start) -- (lock);
+    \draw[arr] (lock) -- (ov1);
+    \draw[arr] (ov1) -- node[left, font=\scriptsize]{Không} (cnt);
+    \draw[arr] (ov1.east) -| node[above, pos=0.25, font=\scriptsize]{Có} (recov.north);
+    \draw[arr] (cnt) -- (ov2);
+    \draw[arr] (ov2) -- node[left, font=\scriptsize]{Hợp lệ ($6 \dots 512$)} (read);
+    \draw[arr] (ov2.east) -| node[below, pos=0.32, font=\scriptsize]{$> 512$} (recov.south);
+    \draw[arr] (ov2.west) -- ++(-1.25,0) node[above, pos=0.5, font=\scriptsize]{$< 6$} |- (end.west);
+    \draw[arr] (read) -- (push);
+    \draw[arr] (push) -- (end);
+    \draw[arr] (recov.east) -- ++(0.45,0) |- (end.east);
+\end{tikzpicture}%
+}
+\vspace{0.35cm}
+\caption{Lưu đồ thực thi luồng xử lý ngắt \texttt{mpu6500\_irq\_thread()} và nhánh phục hồi tràn FIFO}
+\label{fig:ch3_irq_flowchart}
+\end{figure}
+
+\begin{lstlisting}[style=cstyle, firstnumber=158]
+    mutex_lock(&data->lock);
+    int_status = i2c_smbus_read_byte_data(client, MPU6500_REG_INT_STATUS);
+    if (int_status < 0)
+        goto out_unlock;
+    /* 1. Phat hien va phuc hoi tran FIFO tu co ngat phan cung */
+    if (int_status & MPU6500_BIT_FIFO_OFLOW_INT) {
+        atomic64_inc(&data->fifo_overflow_count);
+        mpu6500_reset_fifo(data);
+        i2c_smbus_read_byte_data(client, MPU6500_REG_INT_STATUS);
+        goto out_unlock;
+    }
+    /* 2. Doc so byte dang co trong FIFO va lam tron boi so 6 byte */
+    ret = i2c_smbus_read_i2c_block_data(client, MPU6500_REG_FIFO_COUNTH, 2, count_buf);
+    if (ret < 0)
+        goto out_unlock;
+    fifo_count = (count_buf[0] << 8) | count_buf[1];
+    if (fifo_count < MPU6500_FIFO_SAMPLE_SIZE)
+        goto out_unlock;
+    if (fifo_count > MPU6500_MAX_FIFO_BYTES) {
+        atomic64_inc(&data->fifo_overflow_count);
+        mpu6500_reset_fifo(data);
+        i2c_smbus_read_byte_data(client, MPU6500_REG_INT_STATUS);
+        goto out_unlock;
+    }
+    fifo_count -= (fifo_count % MPU6500_FIFO_SAMPLE_SIZE);
+    num_samples = fifo_count / MPU6500_FIFO_SAMPLE_SIZE;
+    /* 3. Doc lo FIFO theo khoi toi da I2C_SMBUS_BLOCK_MAX (32 byte) */
+    for (i = 0; i < fifo_count; i += I2C_SMBUS_BLOCK_MAX) {
+        u8 chunk = min_t(u16, I2C_SMBUS_BLOCK_MAX, fifo_count - i);
+        ret = i2c_smbus_read_i2c_block_data(client, MPU6500_REG_FIFO_R_W, chunk, &fifo_buf[i]);
+        if (ret < 0)
+            goto out_unlock;
+    }
+    /* 4. Lay moc thoi gian va noi suy nguoc cho tung mau trong lo */
+    now_ns = iio_get_time_ns(indio_dev);
+    dt_ns = div_s64(1000000000LL, data->sample_rate);
+    for (i = 0; i < num_samples; i++) {
+        memcpy(data->scan.channels, &fifo_buf[i * MPU6500_FIFO_SAMPLE_SIZE], 6);
+        data->scan.ts = now_ns - (s64)(num_samples - 1 - i) * dt_ns;
+        iio_push_to_buffers(indio_dev, &data->scan);
+    }
+out_unlock:
+    mutex_unlock(&data->lock);
+    return IRQ_HANDLED;
+\end{lstlisting}
+
+Để làm rõ bản chất hai quyết định thiết kế quan trọng ở tầng ngắt --- (a) lý do chuyển sang chế độ xung ngắn 50~$\mu$s (\texttt{0x10}) thay vì chế độ chốt mức (\texttt{0x30}), và (b) vị trí ghi nhận dấu thời gian giữa \texttt{mpu6500\_imudaq} và driver mainline --- Hình~\ref{fig:ch3_int_timing} trình bày giản đồ thời gian đối chiếu trực tiếp hai cơ chế này.
+
+\begin{figure}[H]
+\centering
+\resizebox{0.96\textwidth}{!}{%
+\begin{tikzpicture}[font=\footnotesize]
+    % Panel (a): Latch mode stuck
+    \node[anchor=west, font=\footnotesize\bfseries] at (0, 4.6) {(a) Chế độ chốt mức Latch (\texttt{INT\_PIN\_CFG = 0x30}) --- Rủi ro kẹt ngắt cạnh lên trên \texttt{PA6}};
+    \draw[-{Stealth[length=2mm]}, thick] (0, 2.95) -- (14.2, 2.95) node[right]{$t$};
+    \draw[thick] (0, 2.95) -- (0, 4.2);
+    \node[left, font=\scriptsize] at (0, 3.85) {HIGH};
+    \node[left, font=\scriptsize] at (0, 3.15) {LOW};
+    \draw[very thick] (0.1, 3.15) -- (1.4, 3.15) -- (1.4, 3.85) -- (13.4, 3.85);
+    \draw[dashed] (1.4, 2.95) -- (1.4, 4.15);
+    \draw[dashed] (5.6, 2.95) -- (5.6, 4.15);
+    \draw[dashed] (10.6, 2.95) -- (10.6, 4.15);
+    \node[below, font=\scriptsize] at (1.4, 2.92) {Mẫu $k$};
+    \node[below, font=\scriptsize] at (5.6, 2.92) {Mẫu $k+1$ (bị bỏ lỡ)};
+    \node[below, font=\scriptsize] at (10.6, 2.92) {Mẫu $k+2$ (kẹt ngắt)};
+    \node[draw=black, fill=white, font=\scriptsize, inner sep=2pt] at (3.5, 4.12) {Chưa kịp xóa \texttt{INT\_STATUS}};
+    \node[draw=black, dashed, fill=white, font=\scriptsize, inner sep=2pt] at (9.0, 3.42) {Không có cạnh lên mới $\Rightarrow$ \texttt{IRQ~45} ngừng kích hoạt};
+
+    % Panel (b): 50us Pulse mode + Timestamp comparison
+    \node[anchor=west, font=\footnotesize\bfseries] at (0, 2.15) {(b) Chế độ xung 50~$\mu$s (\texttt{INT\_PIN\_CFG = 0x10}) và so sánh vị trí ghi dấu thời gian};
+    \draw[-{Stealth[length=2mm]}, thick] (0, 0.35) -- (14.2, 0.35) node[right]{$t$};
+    \draw[thick] (0, 0.35) -- (0, 1.75);
+    \node[left, font=\scriptsize] at (0, 1.25) {HIGH};
+    \node[left, font=\scriptsize] at (0, 0.55) {LOW};
+    % Crisp 50us pulses at x=1.4, 5.6, 10.6
+    \draw[very thick] (0.1, 0.55)
+        -- (1.4, 0.55) -- (1.4, 1.25) -- (1.62, 1.25) -- (1.62, 0.55)
+        -- (5.6, 0.55) -- (5.6, 1.25) -- (5.82, 1.25) -- (5.82, 0.55)
+        -- (10.6, 0.55) -- (10.6, 1.25) -- (10.82, 1.25) -- (10.82, 0.55)
+        -- (13.4, 0.55);
+    \node[above, font=\scriptsize] at (1.51, 1.30) {50~$\mu$s};
+    \node[above, font=\scriptsize] at (5.71, 1.30) {50~$\mu$s};
+    \node[above, font=\scriptsize] at (10.71, 1.30) {50~$\mu$s};
+
+    % Hardware period arrow
+    \draw[{Stealth[length=1.8mm]}-{Stealth[length=1.8mm]}, thick] (1.4, -0.10) -- (5.6, -0.10) node[midway, fill=white, font=\scriptsize]{Chu kỳ phần cứng $T_s$};
+
+    % Wakeup + I2C read bar between x=6.7 and x=9.1
+    \draw[draw=black, fill=white, thick] (6.8, 0.65) rectangle (9.1, 1.05);
+    \node[font=\scriptsize] at (7.95, 0.85) {Đọc I2C FIFO};
+    \draw[{Stealth[length=1.5mm]}-{Stealth[length=1.5mm]}, dashed] (5.82, 0.85) -- (6.8, 0.85);
+    \node[above, font=\scriptsize] at (8.05, 1.12) {Trễ \texttt{cpuidle} + I2C};
+
+    % Non-overlapping timestamp markers
+    \draw[thick, -{Stealth[length=2mm]}] (4.3, -0.85) -- (5.58, 0.30);
+    \node[below, align=center, font=\scriptsize] at (4.1, -0.85) {$t_{\text{top}}$ (\textbf{Mainline})\\\texttt{iio\_pollfunc\_store\_time}};
+
+    \draw[thick, -{Stealth[length=2mm]}] (9.9, -0.85) -- (9.12, 0.30);
+    \node[below, align=center, font=\scriptsize] at (10.3, -0.85) {$t_{\text{bot}}$ (\textbf{Custom v1})\\\texttt{iio\_get\_time\_ns()} sau đọc FIFO};
+\end{tikzpicture}%
+}
+\vspace{0.35cm}
+\caption{Giản đồ thời gian chế độ ngắt chốt mức so với xung ngắn 50~$\mu$s và điểm ghi nhận dấu thời gian}
+\label{fig:ch3_int_timing}
+\end{figure}
+
+\textbf{3. Quản lý vòng đời buffer và giao diện IIO (\texttt{sysfs}):}
+\begin{itemize}
+    \item Khai báo 3 kênh \texttt{IIO\_ACCEL} (\texttt{s16}, 16-bit Big-Endian \texttt{IIO\_BE}) và kênh \texttt{IIO\_CHAN\_SOFT\_TIMESTAMP} cùng cấu trúc \texttt{devm\_iio\_kfifo\_buffer\_setup()} (không qua lớp trigger trung gian).
+    \item Callback \texttt{postenable} thực hiện reset FIFO, bật ngắt \texttt{RAW\_RDY\_EN | FIFO\_OFLOW\_EN} (\texttt{0x11}) và đọc xả \texttt{INT\_STATUS}; callback \texttt{predisable} và \texttt{remove()} tắt ngắt và dừng FIFO.
+    \item Giao diện \texttt{sysfs} cung cấp \texttt{in\_accel\_\{x,y,z\}\_raw} (trả về \texttt{-EBUSY} nếu buffer đang bật), \texttt{in\_accel\_scale} (\texttt{0.001197101}), \texttt{in\_accel\_sampling\_frequency} (hỗ trợ \texttt{100 200 500}) và thuộc tính chẩn đoán đọc/ghi \texttt{fifo\_overflow\_count}.
+\end{itemize}
+
+Đoạn mã dưới đây minh họa hàm \texttt{mpu6500\_buffer\_postenable()} (đảm bảo sạch FIFO và xả cờ ngắt trước khi thu) cùng cặp hàm \texttt{sysfs} xuất thuộc tính \texttt{fifo\_overflow\_count}:
+
+\begin{lstlisting}[style=cstyle, firstnumber=213]
+static int mpu6500_buffer_postenable(struct iio_dev *indio_dev)
+{
+    struct mpu6500_imudaq_data *data = iio_priv(indio_dev);
+    int ret;
+
+    mutex_lock(&data->lock);
+    ret = mpu6500_reset_fifo(data); /* Xoa sach mau cu truoc phien do */
+    if (ret < 0)
+        goto out;
+    /* Bat ngat Data Ready (0x01) va FIFO Overflow (0x10) */
+    ret = i2c_smbus_write_byte_data(data->client, MPU6500_REG_INT_ENABLE,
+                                    MPU6500_BIT_RAW_RDY_EN | MPU6500_BIT_FIFO_OFLOW_EN);
+    if (ret < 0)
+        goto out;
+    /* Doc xa INT_STATUS de keo chan INT xuong LOW, san sang canh len moi */
+    i2c_smbus_read_byte_data(data->client, MPU6500_REG_INT_STATUS);
+out:
+    mutex_unlock(&data->lock);
+    return ret;
+}
+
+/* Thuoc tinh sysfs doc/ghi (RW) de ung dung giam sat truc tiep tran FIFO */
+static ssize_t fifo_overflow_count_show(struct device *dev,
+                                        struct device_attribute *attr, char *buf)
+{
+    struct mpu6500_imudaq_data *data = iio_priv(dev_to_iio_dev(dev));
+    return sysfs_emit(buf, "%lld\n", atomic64_read(&data->fifo_overflow_count));
+}
+static IIO_DEVICE_ATTR_RW(fifo_overflow_count, 0);
+\end{lstlisting}
+
+\subsubsection{Tầng User-space Data Acquisition và Phân tích rung động}
+
+\textbf{Chương trình thu thập dữ liệu (\texttt{imu-capture.py} / \texttt{/usr/bin/imu-capture}):} Được thiết kế gọn nhẹ trên \texttt{python3-core} để chạy trực tiếp trên Orange Pi Zero với mức tiêu tốn RAM/CPU thấp:
+\begin{itemize}
+    \item Tự động quét \texttt{/sys/bus/iio/devices/iio:device*} để tìm đúng thiết bị có \texttt{name == "mpu6500-imudaq"} (tránh nhầm chỉ số \texttt{iio:device0}/\texttt{iio:device1} sau khi chuyển driver).
+    \item Tắt tạm \texttt{buffer/enable}, ghi tần số \texttt{--rate} vào \texttt{in\_accel\_sampling\_frequency}, xóa bộ đếm \texttt{fifo\_overflow\_count = 0}, bật cả 4 kênh trong \texttt{scan\_elements}, đặt độ dài hàng đợi \texttt{buffer/length = 2048} rồi kích hoạt \texttt{buffer/enable = 1}.
+    \item Đọc nhị phân từ tệp thiết bị \texttt{/dev/iio:deviceX} theo từng khối tối đa $64 \times 16 = 1024$~byte, giải mã 3 kênh gia tốc Big-Endian (\texttt{struct.unpack\_from(">hhh", buf, offset)}) và dấu thời gian 64-bit Little-Endian (\texttt{struct.unpack\_from("<q", buf, offset + 8)}), quy đổi sang đơn vị $g$ bằng cách chia cho \texttt{8192.0}, và xuất chuỗi CSV (\texttt{t\_ns,ax\_g,ay\_g,az\_g}) ra tệp (\texttt{--out}) hoặc luồng chuẩn (\texttt{--stdout}) để truyền trực tiếp qua SSH pipe về máy trạm.
+    \item Khối \texttt{finally} đảm bảo đóng tệp thiết bị và tắt \texttt{buffer/enable = 0} an toàn khi hết thời lượng \texttt{--duration} hoặc khi nhận tín hiệu \texttt{SIGINT}/\texttt{SIGTERM}.
+\end{itemize}
+
+\textbf{Ứng dụng giám sát rung động trên máy trạm (\texttt{fan\_monitor.py}):} Đọc tệp CSV trên Fedora bằng thư viện \texttt{numpy} và hiển thị trực quan qua \texttt{matplotlib}:
+\begin{itemize}
+    \item Tính tần số lấy mẫu hiệu dụng thực tế từ cột thời gian (\texttt{eff\_rate = (len - 1) / duration}) và kích thước cửa sổ 1~giây (\texttt{win\_samples = round(eff\_rate)}).
+    \item Trong từng cửa sổ không chồng lấn 1~giây, thực hiện khử thành phần tĩnh bằng cách trừ trung bình từng trục (\texttt{seg - np.mean(seg, axis=0)}) nhằm loại bỏ hoàn toàn ảnh hưởng của trọng lực $1g$ và góc nghiêng gắn cảm biến trên bầu quạt, sau đó tính $RMS_{3D}$.
+    \item Lấy \textbf{giá trị trung vị} của các cửa sổ $RMS_{3D}$ trong phiên đo (\texttt{np.median(rms\_vals)}) để chống nhiễu đột biến ở khoảnh khắc khởi động quạt, rồi đối chiếu với ba ngưỡng $T_0, T_1, T_2$ từ tệp \texttt{thresholds.json} để phân loại thành bốn trạng thái (\texttt{OFF / STATIONARY}, \texttt{NORMAL}, \texttt{SLIGHT IMBALANCE}, \texttt{SEVERE IMBALANCE}) và vẽ biểu đồ gia tốc 3 trục kết hợp đồ thị $RMS_{3D}$ theo thời gian.
+\end{itemize}
+
+\subsubsection{Phương án đối chứng A/B với Driver Mainline (\texttt{inv-mpu6050-i2c})}
+
+Thay cho cách tiếp cận polling thuần túy ở user-space vốn đã bộc lộ rõ nhược điểm về chi phí chuyển ngữ cảnh và jitter, đồ án thiết lập phép \textbf{đối chứng A/B công bằng trực tiếp với driver chuẩn sẵn có của nhân Linux là \texttt{inv-mpu6050-i2c}} ngay trên cùng phần cứng MPU6500 tại địa chỉ \texttt{0x68}.
+
+Do hai driver cùng quản lý một thiết bị \texttt{0-0068} trên bus \texttt{i2c-0}, giải pháp chuyển đổi nóng được thiết kế qua cơ chế \texttt{sysfs} và tự động hóa trong script \texttt{switch\_driver.sh}: kiểm tra driver đang gắn thông qua liên kết tượng trưng \texttt{/sys/bus/i2c/devices/0-0068/driver}, ghi \texttt{0-0068} vào tệp \texttt{unbind} của driver hiện tại, nạp module \texttt{mpu6500\_imudaq.ko} nếu chưa có trong nhân, rồi ghi \texttt{0-0068} vào tệp \texttt{bind} của driver đích và đối chiếu tên thiết bị tại \texttt{/sys/bus/iio/devices/iio:device*/name}.
+
+Để loại trừ sai lệch do khác biệt cấu hình mặc định giữa hai driver, chương trình \texttt{imu-bench-capture.py} thực hiện chuẩn hóa đồng nhất trước khi đo:
+\begin{itemize}
+    \item \textbf{Nhánh A (\texttt{mainline}, tên IIO \texttt{mpu6500}):} Gắn trigger mặc định \texttt{mpu6500-dev0} vào \texttt{trigger/current\_trigger} (yêu cầu bắt buộc của cơ chế \textit{IIO triggered buffer}), ghi \texttt{0.001196} vào \texttt{in\_accel\_scale} (bước lượng tử khả dụng tương ứng dải $\pm 4g$ của driver \texttt{inv-mpu6050} nhằm quy chuẩn về cùng dải đo $\pm 4g$ với custom driver), ghi tần số vào thuộc tính \texttt{sampling\_frequency}, tắt toàn bộ các kênh con quay hồi chuyển và nhiệt độ (\texttt{in\_anglvel\_*\_en = 0}, \texttt{in\_temp\_en = 0}), chỉ giữ lại 3 trục gia tốc X/Y/Z và timestamp.
+    \item \textbf{Nhánh B (\texttt{custom}, tên IIO \texttt{mpu6500-imudaq}):} Ghi tần số vào \texttt{in\_accel\_sampling\_frequency}, đặt lại \texttt{fifo\_overflow\_count = 0}, bật cùng 4 kênh scan (tạo cấu trúc nhị phân 16~byte giống hệt nhánh A).
+    \item Cả hai nhánh đều dùng chung vòng lặp đọc không chặn (\texttt{O\_RDONLY | O\_NONBLOCK} kết hợp \texttt{select()}) và đọc bộ đếm \texttt{/proc/stat} trước/sau phiên đo để tính chính xác tổng phần trăm sử dụng CPU (\texttt{cpu\_pct}).
+\end{itemize}
+
+\subsubsection{Phương pháp đo đạc Benchmark và Thử nghiệm quạt}
+
+\textbf{Kịch bản Benchmark A/B (\texttt{run\_ab\_benchmark.sh} và \texttt{qc\_analyzer.py}):} Cảm biến được tháo khỏi quạt và đặt nằm yên trên mặt bàn cố định để loại trừ nhiễu rung cơ học ngoài ý muốn. Hệ thống thiết kế ma trận kiểm thử gồm 2~driver (\texttt{mainline}, \texttt{custom}) $\times$ 2~tần số ổn định (100~Hz, 200~Hz) $\times$ 2~điều kiện tải (\textit{Idle} và \textit{Loaded}) $\times$ 3~lần lặp $\times$ 30~giây mỗi lượt (tổng cộng 24 phiên đo chính). Ở trạng thái \textit{Loaded}, kịch bản khởi chạy 2 tiến trình tính toán dấu phẩy động Python (\texttt{multiprocessing}) song song trên SoC 4 nhân nhằm tạo mức tải nền cố định $\sim 50\%$ CPU và dọn sạch tiến trình tải nền trước khi chuyển pha đo.
+
+Tập tệp CSV thu được được phân tích bởi \texttt{qc\_analyzer.py} để trích xuất tần số thực tế \texttt{eff\_hz}, số mẫu trung bình, tỷ lệ chiếm dụng CPU (báo cáo $\text{mean} \pm \text{std}$ qua 3 lần lặp), chu kỳ mẫu trung bình thực đo $\overline{\Delta t}$, độ lệch chuẩn $\sigma(\Delta t)$, cực đại $\Delta t_{\max}$, số bước âm ($\Delta t < 0$) và bộ đếm \texttt{fifo\_overflow\_count}. Đặc biệt, để tránh nhầm lẫn sai lệch hệ thống $+1.7\%$ của bộ dao động nội MPU6500 (chu kỳ thực $\sim 9.83$~ms thay vì $10.00$~ms ở 100~Hz) với độ biến động phần mềm, chỉ số \textbf{Timestamp Jitter} được tính theo chu kỳ trung bình thực đo:
+\begin{equation}
+J_i = \left|\Delta t_i - \overline{\Delta t}\right|, \qquad J_{\text{p99}} = P_{99}\left(\{J_i\}\right)
+\end{equation}
+kèm đồ thị hàm phân phối tích lũy thực nghiệm (\textbf{ECDF}) của $J_i$ trên thang logarit. Cần phân biệt rõ rằng $J_i$ đo \textbf{độ ổn định của cơ chế gán dấu thời gian ở tầng nhân Linux} (nơi chịu ảnh hưởng của \texttt{cpuidle}, lập lịch luồng ngắt và vị trí gọi \texttt{ktime}), còn nhịp lấy mẫu vật lý thực sự bên trong cảm biến vẫn do bộ dao động nội MPU6500 điều khiển. Ngoài ra, quy trình bố trí bài kiểm tra độ bền dài hạn 10~phút (600~giây) liên tục ở 200~Hz dưới tải nền cao để đánh giá độ ổn định của bộ đệm FIFO trong thời gian kéo dài.
+
+\textbf{Kịch bản thực nghiệm giám sát quạt 4 trạng thái và đánh giá không rò rỉ dữ liệu:} Cảm biến được gắn cố định trên bầu quạt để thu thập ở tần số 200~Hz (mỗi lượt 10~giây) cho bốn chế độ vận hành: quạt tắt (\texttt{OFF / STATIONARY}), quạt chạy bình thường (\texttt{NORMAL}), gắn tấm bìa nhỏ tạo mất cân bằng nhẹ (\texttt{SLIGHT IMBALANCE}), và kẹp thêm đồng xu tạo mất cân bằng nặng (\texttt{SEVERE IMBALANCE}). Ngoài công cụ vẽ biểu đồ \texttt{fan\_monitor.py} (dựa trên $RMS_{3D}$), kịch bản \texttt{fan\_fft\_eval.py} thực hiện đồng thời bốn phép kiểm chứng khoa học trên toàn bộ 35 tệp CSV:
+\begin{enumerate}
+    \item \textbf{Kiểm tra bão hòa thang đo (\textit{Clipping Audit}):} Quét toàn bộ mẫu thô của cả 35 tệp để kiểm tra biên độ cực đại $\max|a|$ so với giới hạn $\pm 4g$ (ngưỡng chạm bão hòa $\ge 3.99g$).
+    \item \textbf{Trích xuất đặc trưng song song miền thời gian và tần số:} Tính trung vị $RMS_{3D}$ trên cửa sổ 1~giây (khử DC) song song với biên độ đỉnh phổ $1\times$ tần số quay $A_{1\times}$ trong băng $[15, 25]$~Hz bằng FFT cửa sổ Hann.
+    \item \textbf{Tách tập độc lập (\textit{Hold-out Split}):} Chia cố định 50\% tệp chính mỗi lớp làm \textbf{Tập hiệu chuẩn} (15 tệp) để tính ba ngưỡng trung điểm theo công thức:
+    \begin{equation}
+    T_0 = \frac{M_{\text{off}} + M_{\text{normal}}}{2}, \quad
+    T_1 = \frac{M_{\text{normal}} + M_{\text{slight}}}{2}, \quad
+    T_2 = \frac{M_{\text{slight}} + M_{\text{severe}}}{2}
+    \end{equation}
+    (với $M_c$ là trung vị đặc trưng của lớp $c$ chỉ trên tập hiệu chuẩn), rồi đánh giá trên \textbf{20 tệp kiểm tra chưa thấy} (16 tệp chính còn lại + 4 tệp demo độc lập).
+    \item \textbf{Kiểm định chéo \textit{Stratified 5-Fold Cross-Validation}:} Chia toàn bộ 35 tệp thành 5 phần phân tầng, tính lại bộ ngưỡng mới hoàn toàn độc lập trong từng tập huấn luyện của mỗi fold và tổng hợp thành ma trận nhầm lẫn (\textit{Confusion Matrix}) $4\times 4$ cho cả hai đặc trưng $RMS_{3D}$ và $A_{1\times}$.
+\end{enumerate}
+
+\subsection{Giải thích luồng dữ liệu}
+
+Luồng dữ liệu xuyên suốt toàn bộ hệ thống từ thời điểm cảm biến đo rung động vật lý cho đến khi hiển thị kết luận trạng thái diễn ra theo sáu bước tuần tự, được trực quan hóa bằng biểu đồ tuần tự (\textit{Sequence Diagram}) tại Hình~\ref{fig:ch3_data_sequence}:
+
+\begin{figure}[H]
+\centering
+\resizebox{0.97\textwidth}{!}{%
+\begin{tikzpicture}[
+    font=\footnotesize,
+    actor/.style={draw=black, thick, fill=white, minimum width=2.4cm, minimum height=0.82cm, align=center},
+    lbl/.style={fill=white, inner sep=1.5pt, font=\scriptsize},
+    msg/.style={-{Stealth[length=2.2mm]}, thick, draw=black},
+    rmsg/.style={-{Stealth[length=2.2mm]}, thick, dashed, draw=black}
+]
+    \node[actor] (a1) at (0,0) {\textbf{MPU6500}\\(\texttt{0x68})};
+    \node[actor] (a2) at (3.4,0) {\textbf{PA6 / IRQ~45}\\(\texttt{sunxi\_pio})};
+    \node[actor] (a3) at (6.9,0) {\textbf{Driver IIO}\\\texttt{mpu6500\_imudaq}};
+    \node[actor] (a4) at (10.5,0) {\textbf{Edge CLI}\\\texttt{imu-capture}};
+    \node[actor] (a5) at (14.1,0) {\textbf{Host Fedora}\\\texttt{fan\_monitor/fft}};
+
+    \foreach \x in {0, 3.4, 6.9, 10.5, 14.1} {
+        \draw[dashed, thick] (\x, -0.45) -- (\x, -6.7);
+    }
+
+    % Step 1
+    \draw[msg] (0, -1.0) -- (1.0, -1.0) -- (1.0, -1.42) -- (0, -1.42);
+    \node[lbl, right] at (1.05, -1.21) {(1) ADC 16-bit $\to$ FIFO (6~B)};
+
+    % Step 2
+    \draw[msg] (0, -2.05) -- node[lbl, above=2pt]{(2) Xung \texttt{INT} 50~$\mu$s} (3.4, -2.05);
+
+    % Step 3
+    \draw[msg] (3.4, -2.8) -- node[lbl, above=2pt]{(3) Đánh thức \texttt{irq\_thread}} (6.9, -2.8);
+
+    % Step 4
+    \draw[msg] (6.9, -3.55) -- node[lbl, above=2pt]{(4a) Đọc \texttt{INT\_STATUS}, \texttt{FIFO\_COUNT}, \texttt{FIFO\_R\_W} ($\le 32$~B)} (0, -3.55);
+    \draw[rmsg] (0, -4.25) -- node[lbl, above=2pt]{(4b) Trả lô $N \times 6$~byte qua bus \texttt{i2c-0} (400~kHz)} (6.9, -4.25);
+
+    % Step 5
+    \draw[msg] (6.9, -5.1) -- node[lbl, above=2pt]{(5) Nội suy $t_i$, đẩy 16~B $\to$ \texttt{kfifo}} node[lbl, below=2pt]{\texttt{read(/dev/iio:device0)}} (10.5, -5.1);
+
+    % Step 6
+    \draw[msg] (10.5, -6.0) -- node[lbl, above=2pt]{(6) Giải mã $\to$ CSV (SSH)} node[lbl, below=2pt]{$RMS_{3D}$, phổ FFT 1$\times$} (14.1, -6.0);
+\end{tikzpicture}%
+}
+\vspace{0.35cm}
+\caption{Biểu đồ tuần tự (\textit{Sequence Diagram}) luồng dữ liệu 6 bước từ cảm biến đến máy trạm}
+\label{fig:ch3_data_sequence}
+\end{figure}
+
+\begin{enumerate}
+    \item \textbf{Lấy mẫu phần cứng và lưu FIFO:} Khối ADC 16-bit của MPU6500 lấy mẫu gia tốc 3 trục ở tần số cấu hình (100 hoặc 200~Hz, dải $\pm 4g$) và ghi liên tiếp mỗi mẫu 6~byte vào bộ đệm FIFO 512~byte.
+    \item \textbf{Phát xung ngắt cứng:} Ngay khi hoàn tất chu kỳ mẫu, MPU6500 xuất xung mức cao 50~$\mu$s tại chân \texttt{INT}, truyền qua dây nối tới chân \texttt{PA6} (Pin~7) và kích hoạt đường ngắt \texttt{IRQ~45} trên bộ điều khiển \texttt{sunxi\_pio\_edge}.
+    \item \textbf{Thu thập theo lô trong Kernel:} Bộ lập lịch nhân đánh thức luồng \texttt{mpu6500\_irq\_thread()}. Hàm này chiếm khóa \texttt{mutex}, kiểm tra \texttt{INT\_STATUS} và đọc \texttt{FIFO\_COUNTH/L}, sau đó đọc vét toàn bộ các mẫu trong FIFO qua bus \texttt{i2c-0} (400~kHz) thành từng khối tối đa 32~byte.
+    \item \textbf{Nội suy thời gian và đẩy vào IIO \texttt{kfifo}:} Tại thời điểm đọc xong lô, driver lấy mốc thời gian \texttt{now\_ns} từ \texttt{iio\_get\_time\_ns()}, nội suy dấu thời gian monotonic cho từng mẫu trong lô và ghi các bản ghi 16~byte vào \texttt{iio\_kfifo\_buffer}.
+    \item \textbf{Truyền lên User-space và xuất CSV:} Tiện ích \texttt{imu-capture} đọc các gói 16~byte từ \texttt{/dev/iio:device0}, giải mã 3 số nguyên 16-bit Big-Endian và timestamp 64-bit Little-Endian, quy đổi sang đơn vị $g$ ($\text{raw}/8192.0$) và ghi định dạng CSV (\texttt{t\_ns,ax\_g,ay\_g,az\_g}) qua SSH về máy trạm Fedora.
+    \item \textbf{Xử lý và chẩn đoán trạng thái:} Trên máy trạm, \texttt{fan\_monitor.py} chia chuỗi thời gian thành từng cửa sổ 1~giây, khử thành phần tĩnh (DC) trên mỗi trục, tính $RMS_{3D}$, lấy trung vị so với ba ngưỡng $T_0, T_1, T_2$ để kết luận trạng thái hoạt động của quạt và vẽ biểu đồ trực quan.
+\end{enumerate}
+
+Từ nền tảng thiết kế kiến trúc và phương pháp luận đã xác lập ở trên, Chương~4 tiếp tục trình bày chi tiết quy trình xây dựng từng tệp cấu hình Yocto, triển khai phần mềm trên bo mạch đích, các vòng lặp sửa lỗi khi hiện thực thực tế, cũng như toàn bộ kết quả đo đạc kiểm chứng đối chứng A/B và thực nghiệm trên quạt công nghiệp.

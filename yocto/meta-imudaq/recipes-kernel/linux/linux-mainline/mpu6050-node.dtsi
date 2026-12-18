@@ -1,0 +1,11 @@
+&i2c0 {
+	status = "okay";
+	clock-frequency = <400000>;
+
+	mpu6500@68 {
+		compatible = "invensense,mpu6500";
+		reg = <0x68>;
+		interrupt-parent = <&pio>;
+		interrupts = <0 6 1>;
+	};
+};

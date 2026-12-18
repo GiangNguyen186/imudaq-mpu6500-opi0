@@ -1,0 +1,591 @@
+\section{PHÁT TRIỂN, THỰC NGHIỆM VÀ ĐÁNH GIÁ SẢN PHẨM}
+
+Từ kiến trúc bốn tầng và phương pháp tiếp cận \textit{Bottom-Up} đã thiết lập ở Chương~3, hệ thống thực tế không tự nhiên hình thành qua một lần biên dịch duy nhất mà trải qua nhiều vòng lặp liên hoàn: \textit{cấu hình metadata $\rightarrow$ biên dịch chéo $\rightarrow$ nạp ảnh/nạp nóng module $\rightarrow$ gỡ lỗi phần cứng $\rightarrow$ hiệu chỉnh kịch bản đo}. Để thể hiện đầy đủ chiều sâu triển khai và mối liên kết đầu vào -- đầu ra giữa từng công đoạn, quá trình hiện thực được dẫn dắt theo dòng chảy công việc kỹ thuật (\textit{End-to-End Engineering Workflow}) năm giai đoạn nối tiếp như tổng hợp trong Bảng~\ref{tab:ch4_workflow}, khởi đầu từ khâu xây dựng hệ thống tệp cấu hình Yocto và chu trình đóng gói (Mục~4.1) rồi nối tiếp qua triển khai bo mạch, kiểm chứng A/B, thực nghiệm quạt và tổng hợp sản phẩm.
+
+\begin{table}[H]
+\centering
+\caption{Dòng chảy công việc (Workflow) năm giai đoạn trong Chương~4}
+\label{tab:ch4_workflow}
+\footnotesize
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{2.3cm} >{\raggedright\arraybackslash}p{3.2cm} >{\raggedright\arraybackslash}p{5.4cm} >{\raggedright\arraybackslash}p{4.1cm}@{}}
+\toprule
+\textbf{Giai đoạn} & \textbf{Đầu vào} & \textbf{Hoạt động hiện thực \& Sửa lỗi lặp} & \textbf{Đầu ra bàn giao} \\
+\midrule
+\textbf{Mục 4.1:} Build Yocto (\texttt{.ko}, \texttt{.wic.gz}) & Kho mã \texttt{poky}, \texttt{meta-sunxi}, thiết kế driver \& DTS & Xây dựng \texttt{bblayers.conf}, \texttt{local.conf}, layer \texttt{meta-imudaq}; xử lý lỗi quyền Podman, API IIO 6.6, \texttt{pseudo} và \texttt{dnf} \texttt{do\_rootfs}. & Ảnh đĩa \texttt{imudaq-image.wic.gz} (\texttt{142~MB}), \texttt{mpu6500\_imudaq.ko}, gói \texttt{imu-collector}. \\
+\midrule
+\textbf{Mục 4.2:} Nạp ảnh, Bo mạch \& Debug Driver & \texttt{.wic.gz}, \texttt{.ko}, bo mạch Orange Pi Zero + MPU6500 & Flash microSD, cấu hình SysVinit/SSH, triển khai các script trên \texttt{/home/root/}; sửa kẹt ngắt \texttt{PA6}, giới hạn I2C 500~Hz. & Hệ thống bo mạch thông suốt tại 100/200~Hz, kiểm chứng \texttt{i2cdetect}, \texttt{IRQ~45}, \texttt{unbind}/\texttt{bind}. \\
+\midrule
+\textbf{Mục 4.3:} Benchmark tự động A/B & \texttt{switch\_driver.sh}, \texttt{imu-bench-\allowbreak capture.py} qua SSH & Viết \texttt{run\_ab\_benchmark.sh} \& \texttt{qc\_analyzer.py}; sửa lỗi rò tải Python trong \texttt{stop\_cpu\_load}; chạy 24 lượt + bền 10~phút. & Bảng đối chứng A/B chuẩn xác, \texttt{ab\_comparison.png}, log bền 100\% CPU (\texttt{overflow = 0}). \\
+\midrule
+\textbf{Mục 4.4:} Thực nghiệm Quạt \& Hiệu chuẩn & Kênh thu 200~Hz (\texttt{imu-capture}), mô hình quạt thật & Thu 35 tệp CSV (4 trạng thái), sửa lỗi ngưỡng mặt bàn, bổ sung phổ FFT 1$\times$, kiểm tra clipping $\pm 4g$, tách tập Hold-out \& 5-Fold CV qua \texttt{fan\_fft\_eval.py}. & Độ chính xác \textbf{20/20} Hold-out \& \textbf{35/35} 5-Fold CV, biểu đồ FFT 1$\times$, 8 ảnh \texttt{val\_*}/\texttt{demo\_*}, 5 video. \\
+\midrule
+\textbf{Mục 4.5:} Tổng kết sản phẩm & Toàn bộ tệp và kết quả từ Mục 4.1--4.4 & Lập ma trận truy vết sản phẩm theo ba miền (Build Host -- Target Board -- Workstation). & Hồ sơ nghiệm thu khép kín chuyển sang Chương~5. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Xây dựng hệ thống tệp cấu hình Yocto và chu trình đóng gói Image (\texttt{.wic.gz}, \texttt{.ko})}
+
+Một bản ảnh hệ điều hành nhúng khởi động được trên thẻ nhớ (\texttt{.wic.gz}) cùng mô-đun nhân tùy biến (\texttt{.ko}) không thể sinh ra trực tiếp từ mã nguồn C thuần túy, mà đòi hỏi sự phối hợp chặt chẽ giữa cấu hình môi trường biên dịch chéo của không gian build (\texttt{build-opi0/conf/}) và hệ thống công thức (\textit{recipes}) phân tầng trong layer \texttt{meta-imudaq}.
+
+\subsubsection{Kiến trúc Build Host -- Container và cố định phiên bản Layer}
+
+Quá trình biên dịch chéo được tổ chức theo mô hình \textit{Host Fedora --- Container Podman}: máy chủ Fedora lưu trữ mã nguồn tại \texttt{\textasciitilde/yocto\_ws} và cho phép biên tập trực tiếp các tệp C, Python, Device Tree; thư mục này được gắn chia sẻ (\textit{bind-mount}) vào đường dẫn \texttt{/workdir} bên trong container Ubuntu~24.04 mang tên \texttt{yocto-builder}. Toàn bộ quá trình chạy trình lập lịch \texttt{BitBake} (\texttt{BB\_VERSION = "2.8.1"}) thực thi cô lập trong container dưới tài khoản người dùng thường \texttt{ubuntu}, xây dựng bản phân phối \texttt{poky} phiên bản \texttt{5.0.21} (nhánh \texttt{scarthgap}) cho đích \texttt{MACHINE = "orange-pi-zero"} (\texttt{TARGET\_SYS = "arm-poky-linux-gnueabi"}, bộ chỉ thị phần cứng dấu phẩy động \texttt{arm vfp cortexa7 neon thumb callconvention-hard}). Để đảm bảo khả năng tái lập hoàn toàn bản build từ mã nguồn, mã commit Git của toàn bộ các kho layer nền tảng được ghi nhận cố định trong Bảng~\ref{tab:ch4_yocto_layers}.
+
+\begin{table}[H]
+\centering
+\caption{Danh sách các layer Yocto và mã commit Git sử dụng trong bản build cuối}
+\label{tab:ch4_yocto_layers}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{4.6cm} >{\raggedright\arraybackslash}p{2.2cm} >{\raggedright\arraybackslash}p{8.2cm}@{}}
+\toprule
+\textbf{Tên Layer / Kho mã nguồn} & \textbf{Nhánh} & \textbf{Mã Commit Git (Revision)} \\
+\midrule
+\texttt{poky} (\texttt{meta}, \texttt{meta-poky}, \texttt{meta-yocto-bsp}) & \texttt{scarthgap} & \texttt{4fb7016a07507683359ebd620f1951fd5ea\allowbreak44bfa} \\
+\midrule
+\texttt{meta-openembedded} (\texttt{meta-oe}, \texttt{meta-python}, \texttt{meta-networking}) & \texttt{scarthgap} & \texttt{0f00f8b9a21950640da8c5707343e554013\allowbreak3f86e} \\
+\midrule
+\texttt{meta-sunxi} & \texttt{scarthgap} & \texttt{5d0f71905afaa8a278ab44f47737e42131c\allowbreak4719f} \\
+\midrule
+\texttt{meta-arm} (\texttt{meta-arm}, \texttt{meta-arm-toolchain}) & \texttt{scarthgap} & \texttt{0a4b911d9fd63ab29c4532a907fae3282db\allowbreak4dcfe} \\
+\midrule
+\texttt{meta-imudaq} & Nội bộ & Layer tùy biến đồ án (\texttt{BBFILE\_PRIORITY = "6"}) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{Quá trình xây dựng và tinh chỉnh hệ thống tệp cấu hình tạo nên \texttt{.wic.gz} và \texttt{.ko}}
+
+Để đưa được driver \texttt{mpu6500\_imudaq}, khai báo phần cứng Device Tree và tiện ích thu thập vào bản ảnh cuối cùng, nhóm đã trực tiếp thiết lập và chỉnh sửa tuần tự hai nhóm tệp cấu hình chính (tóm tắt tại Bảng~\ref{tab:ch4_yocto_files}):
+
+\begin{enumerate}
+    \item \textbf{Thiết lập không gian cấu hình build (\texttt{build-opi0/conf/}):}
+    \begin{itemize}
+        \item Tệp \texttt{bblayers.conf} khai báo \texttt{POKY\_BBLAYERS\_CONF\_VERSION = "2"} và liên kết 10 layer trong \texttt{/workdir/poky-scarthgap/...}; từ nền tảng thử nghiệm ban đầu (\texttt{meta-mpu6050}), thư mục layer dự án được chuẩn hóa tên thành \texttt{/workdir/poky-scarthgap/meta-imudaq} và cập nhật tương ứng vào biến \texttt{BBLAYERS}.
+        \item Tệp \texttt{local.conf} giữ vai trò quyết định cấu hình mục tiêu và bộ công cụ nền trong hệ thống tệp gốc: đặt \texttt{MACHINE ?= "orange-pi-zero"}, phân bổ tài nguyên biên dịch \texttt{BB\_NUMBER\_THREADS = "4"} và \texttt{PARALLEL\_MAKE = "-j 4"}, bật máy chủ SSH và tài khoản gỡ lỗi thông qua \texttt{IMAGE\_FEATURES += "ssh-server-openssh debug-tweaks"}, cấu hình giao diện nối tiếp \texttt{SERIAL\_CONSOLES = "115200;ttyS0"} khớp cổng Debug UART \texttt{J3}, khóa tệp cây thiết bị \texttt{KERNEL\_DEVICETREE ?= "allwinner/sun8i-h2-plus-orangepi-zero.dtb"}, chấp nhận \texttt{LICENSE\_FLAGS\_ACCEPTED += "commercial"}, và bổ sung sẵn bộ công cụ gỡ lỗi thực địa qua \texttt{IMAGE\_INSTALL:append = " i2c-tools libgpiod libgpiod-tools libiio python3 git nano iw"}.
+    \end{itemize}
+    \item \textbf{Xây dựng layer cô lập \texttt{meta-imudaq}:}
+    \begin{itemize}
+        \item \texttt{conf/layer.conf}: Đăng ký tên bộ sưu tập \texttt{BBFILE\_COLLECTIONS += "meta-imudaq"}, đặt mức độ ưu tiên \texttt{BBFILE\_PRIORITY\_meta-imudaq = "6"}, phụ thuộc tối thiểu \texttt{LAYERDEPENDS\_meta-imudaq = "core"} và khóa tương thích phiên bản \texttt{LAYERSERIES\_COMPAT\_meta-imudaq = "scarthgap"}.
+        \item \textbf{Tùy biến nhân và Device Tree (\texttt{recipes-kernel/linux/}):} Tệp mở rộng \texttt{linux-mainline\_\%.bbappend} nạp hai thành phần từ \texttt{FILESEXTRAPATHS:prepend}: (a) đoạn cấu hình \texttt{mpu6050.cfg} bật \texttt{CONFIG\_IIO=y}, \texttt{CONFIG\_IIO\_BUFFER=y}, \texttt{CONFIG\_IIO\_TRIGGERED\_BUFFER=y} và \texttt{CONFIG\_INV\_MPU6050\_I2C=y} (duy trì sẵn driver mainline trong nhân để phục vụ chuyển nóng đối chứng A/B); và (b) đoạn khai báo \texttt{mpu6050-node.dtsi} chứa node \texttt{mpu6500@68} dưới \texttt{\&i2c0} kèm ngắt \texttt{interrupts = <0 6 1>}. Thay vì sửa trực tiếp vào lớp \texttt{meta-sunxi} hoặc dùng bản nháp cũ \texttt{mpu6050-overlay.dts} (viết cho \texttt{sun8i-h3} và chưa gán ngắt \texttt{PA6}), tệp \texttt{.bbappend} dùng hàm \texttt{do\_configure:prepend()} kiểm tra chống trùng lặp bằng \texttt{grep -q 'mpu6500@68'} rồi nối thẳng nội dung \texttt{.dtsi} vào cuối tệp \texttt{sun8i-h2-plus-orangepi-zero.dts} trước khi bước biên dịch DTB thực thi:
+\begin{lstlisting}[style=termstyle]
+do_configure:prepend() {
+    dts="${S}/arch/arm/boot/dts/allwinner/sun8i-h2-plus-orangepi-zero.dts"
+    grep -q 'mpu6500@68' "${dts}" || cat "${WORKDIR}/mpu6050-node.dtsi" >> "${dts}"
+}
+\end{lstlisting}
+        \item \textbf{Recipe biên dịch out-of-tree driver (\texttt{recipes-kernel/mpu6500\allowbreak-imudaq/}):} Recipe \texttt{mpu6500-imudaq\_1.0.bb} sử dụng lớp chuẩn \texttt{inherit module} (giấy phép \texttt{GPL-2.0-only}), gom ba tệp nguồn \texttt{Makefile}, \texttt{mpu6500\_imudaq.c} và \texttt{mpu6500\_imudaq.h}. Nhờ lớp \texttt{module.bbclass}, biến môi trường \texttt{KERNEL\_SRC} được truyền tự động xuống \texttt{Makefile} (\texttt{\$(MAKE) -C \$(KERNEL\_SRC) M=\$(CURDIR) modules}) để biên dịch chéo thành công tệp \texttt{mpu6500\_imudaq.ko} tương thích chính xác với phiên bản nhân \texttt{6.6.85}.
+        \item \textbf{Recipe đóng gói công cụ thu thập (\texttt{recipes-apps/imu-collector/}):} Tệp \texttt{imu-collector\_1.0.bb} đóng gói tiện ích \texttt{imu-capture.py} (giấy phép \texttt{MIT}), khai báo phụ thuộc runtime \texttt{RDEPENDS:\$\{PN\} += "python3-core"}, và thực thi \texttt{do\_install()} sao chép tệp vào \texttt{\$\{D\}\$\{bindir\}/imu-capture} với quyền thực thi \texttt{0755} để người dùng có thể gọi lệnh \texttt{imu-capture} từ bất kỳ đường dẫn nào trên bo mạch.
+        \item \textbf{Recipe tạo ảnh khởi động hoàn chỉnh (\texttt{recipes-core/images/imudaq-image.bb}):} Kế thừa nền tảng chuẩn \texttt{core-image-base.bb} và nối thêm các gói cốt lõi của hệ thống vào phân vùng gốc thông qua \texttt{IMAGE\_INSTALL:append}:
+\begin{lstlisting}[style=termstyle]
+require recipes-core/images/core-image-base.bb
+IMAGE_INSTALL:append = " \
+    i2c-tools python3-core kernel-modules \
+    mpu6500-imudaq imu-collector \
+"
+\end{lstlisting}
+    \end{itemize}
+\end{enumerate}
+
+\begin{table}[H]
+\centering
+\caption{Hệ thống tệp cấu hình và recipe tạo nên ảnh \texttt{.wic.gz} và module \texttt{.ko}}
+\label{tab:ch4_yocto_files}
+\footnotesize
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{5.5cm} >{\raggedright\arraybackslash}p{5.5cm} >{\raggedright\arraybackslash}p{4.0cm}@{}}
+\toprule
+\textbf{Đường dẫn tệp (trong \texttt{poky-scarthgap})} & \textbf{Chức năng thiết lập} & \textbf{Sản phẩm đầu ra liên quan} \\
+\midrule
+\texttt{build-opi0/conf/bblayers.conf} & Liên kết 10 layer nền tảng và \texttt{meta-imudaq}. & Môi trường phân giải recipe BitBake. \\
+\midrule
+\texttt{build-opi0/conf/local.conf} & Chốt \texttt{orange-pi-zero}, SSH, UART \texttt{ttyS0}, DTB H2+, công cụ I2C/IIO/Python. & Cấu hình toàn cục cho rootfs \& kernel. \\
+\midrule
+\texttt{meta-imudaq/conf/layer.conf} & Khai báo collection, priority~6, tương thích \texttt{scarthgap}. & Kích hoạt layer tùy biến nội bộ. \\
+\midrule
+\texttt{.../linux/linux-mainline\_\%\allowbreak.bbappend} + \texttt{mpu6050.cfg} + \texttt{mpu6050-node.dtsi} & Bật \texttt{IIO}/\texttt{inv-mpu6050-i2c} và ghép tĩnh node \texttt{mpu6500@68} (\texttt{PA6}) vào DTB. & \texttt{sun8i-h2-plus\allowbreak-orangepi-zero.dtb}, nhân \texttt{6.6.85}. \\
+\midrule
+\texttt{.../mpu6500-imudaq\_1.0.bb} + \texttt{Makefile} + \texttt{mpu6500\_imudaq.\{c,h\}} & Biên dịch chéo out-of-tree driver bằng \texttt{inherit module}. & \texttt{mpu6500\_imudaq.ko}, gói \texttt{mpu6500-imudaq}. \\
+\midrule
+\texttt{.../imu-collector\_1.0.bb} + \texttt{imu-capture.py} & Cài đặt CLI collector vào thư mục nhị phân hệ thống. & \texttt{/usr/bin/imu-capture} trong rootfs. \\
+\midrule
+\texttt{.../images/imudaq-image.bb} & Tổng hợp \texttt{core-image-base} với driver, collector và tiện ích. & Ảnh \texttt{imudaq-image*.wic.gz} (\texttt{142~MB}). \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Quan hệ kế thừa giữa các layer nền tảng nhánh \texttt{scarthgap}, layer nội bộ \texttt{meta-imudaq} và các tệp đầu ra qua trình biên dịch \texttt{BitBake} được tổng quát hóa trên Hình~\ref{fig:ch4_yocto_layers}.
+
+\begin{figure}[H]
+\centering
+\resizebox{0.98\textwidth}{!}{%
+\begin{tikzpicture}[
+    font=\footnotesize,
+    box/.style={draw=black, thick, rounded corners=2pt, fill=white, align=center, inner sep=4.5pt},
+    arr/.style={-{Stealth[length=2.2mm]}, thick, draw=black}
+]
+    % Base layers (left column)
+    \node[box, minimum width=4.1cm] (poky) {\textbf{\texttt{poky}} (5.0.21)\\\texttt{meta}, \texttt{meta-poky}};
+    \node[box, minimum width=4.1cm, below=0.35cm of poky] (oe) {\textbf{\texttt{meta-openembedded}}\\\texttt{oe}, \texttt{python}, \texttt{networking}};
+    \node[box, minimum width=4.1cm, below=0.35cm of oe] (arm) {\textbf{\texttt{meta-arm}}\\ARMv7 Toolchain};
+    \node[box, minimum width=4.1cm, below=0.35cm of arm] (sunxi) {\textbf{\texttt{meta-sunxi}}\\BSP \texttt{orange-pi-zero}};
+
+    \node[draw=black, dashed, rounded corners=3pt, inner xsep=8pt, inner ysep=9pt, fit=(poky)(oe)(arm)(sunxi)] (g_base) {};
+    \node[fill=white, font=\scriptsize\bfseries, inner sep=2pt] at (g_base.north) {Các Layer nền tảng (\texttt{scarthgap})};
+
+    % Custom layer meta-imudaq (middle column, strictly positioned right of g_base)
+    \node[box, minimum width=5.6cm, right=1.85cm of poky] (r_kern) {\texttt{linux-mainline\_\%.bbappend}\\(\texttt{mpu6050.cfg} + \texttt{mpu6050-node.dtsi})};
+    \node[box, minimum width=5.6cm, below=0.35cm of r_kern] (r_drv) {\texttt{mpu6500-imudaq\_1.0.bb}\\(\texttt{inherit module}, 505 LOC)};
+    \node[box, minimum width=5.6cm, below=0.35cm of r_drv] (r_app) {\texttt{imu-collector\_1.0.bb}\\(\texttt{imu-capture.py} $\to$ \texttt{/usr/bin/})};
+    \node[box, minimum width=5.6cm, below=0.35cm of r_app] (r_img) {\texttt{imudaq-image.bb}\\(\texttt{core-image-base} + gói dự án)};
+
+    \node[draw=black, dashed, rounded corners=3pt, inner xsep=8pt, inner ysep=9pt, fit=(r_kern)(r_drv)(r_app)(r_img)] (g_meta) {};
+    \node[fill=white, font=\scriptsize\bfseries, inner sep=2pt] at (g_meta.north) {Layer \texttt{meta-imudaq} (\texttt{PRIORITY = 6})};
+
+    % BitBake + Outputs (right column, strictly right of g_meta)
+    \node[box, minimum width=4.8cm, right=1.15cm of g_meta.north east, anchor=north west, yshift=-0.25cm] (bb) {\textbf{BitBake 2.8.1}\\Container Podman\\(Ubuntu~24.04, user \texttt{ubuntu})};
+    \node[box, minimum width=4.8cm, below=0.85cm of bb, align=left] (out) {\textbf{Đầu ra \texttt{deploy/images/}:}\\
+        $\bullet$ \texttt{sun8i-h2-plus-*.dtb}\\
+        $\bullet$ \texttt{mpu6500\_imudaq.ko} (11.6~KB)\\
+        $\bullet$ \texttt{/usr/bin/imu-capture}\\
+        $\bullet$ \texttt{imudaq-image*.wic.gz} (142~MB)};
+
+    \draw[arr] (g_base.east) -- node[above, font=\scriptsize]{\texttt{bblayers}} node[below, font=\scriptsize]{\texttt{.conf}} (g_meta.west);
+    \draw[arr] (g_meta.east |- bb.west) -- (bb.west);
+    \draw[arr] (bb.south) -- (out.north);
+\end{tikzpicture}%
+}
+\vspace{0.35cm}
+\caption{Kiến trúc phân tầng Yocto Project và quy trình đóng gói layer \texttt{meta-imudaq}}
+\label{fig:ch4_yocto_layers}
+\end{figure}
+
+\subsubsection{Chu trình lặp xử lý lỗi trong quá trình biên dịch \texttt{.ko} và đóng gói \texttt{.wic.gz}}
+
+Trong thực tế xây dựng và cập nhật lặp lại nhiều lần từ Ngày~1 đến Ngày~7, quy trình biên dịch Yocto phát sinh bốn lỗi kỹ thuật đặc thù đòi hỏi phân tích đúng cơ chế của BitBake và nhân Linux để khắc phục:
+
+\begin{enumerate}
+    \item \textbf{Xung đột phân quyền Host--Container và kiểm tra an toàn BitBake:} Khi đổi tên thư mục \texttt{meta-mpu6050} sang \texttt{meta-imudaq} hoặc khởi tạo biến môi trường \texttt{oe-init-build-env} trên Fedora, hệ thống báo \texttt{Permission denied} do thư mục cha \texttt{poky-scarthgap} và \texttt{build-opi0} mang quyền sở hữu của \texttt{root} từ container tạo ra. Ngược lại, khi vào container Podman bằng quyền \texttt{root} mặc định, bộ kiểm tra \textit{sanity checker} của OpenEmbedded chặn thực thi với lỗi \texttt{ERROR: Do not use Bitbake as root}. Nhóm giải quyết dứt điểm bằng cách phân quyền chia sẻ hợp lệ, cố định phiên biên dịch qua lệnh \texttt{podman exec -it -u ubuntu yocto-builder bash}, và thực hiện mọi thao tác soạn mã từ phía Fedora.
+    \item \textbf{Lỗi không tương thích kiểu con trỏ API IIO trên Linux Kernel \texttt{6.6.85}:} Trong các bản nháp đầu của \texttt{mpu6500\_imudaq.c}, việc đăng ký nhóm thuộc tính tần số thông qua hàm \texttt{devm\_iio\_kfifo\_buffer\_setup\_ext()} vấp phải lỗi biên dịch nghiêm trọng \texttt{[-Werror=incompatible-pointer-types]} do nhân \texttt{6.6} yêu cầu mảng kiểu \texttt{const struct iio\_dev\_attr **} thay vì \texttt{struct attribute **}. Nhóm đã tái cấu trúc bằng cách chuyển \texttt{iio\_const\_attr\_sampling\_frequency\_available} vào mảng \texttt{mpu6500\_attributes} thuộc \texttt{struct iio\_info} và sử dụng hàm chuẩn \texttt{devm\_iio\_kfifo\_buffer\_setup()}. Song song đó, trình phân tích mã nguồn IDE trên máy host Fedora không có sẵn kernel headers ARM nên báo sai kích thước cấu trúc \texttt{scan} (\texttt{3~B}); kết quả biên dịch chéo bằng BitBake xác nhận khung bản ghi được căn chỉnh đúng chuẩn \textbf{16~byte}.
+    \item \textbf{Lỗi sai lệch chỉ số \texttt{inode} trong công cụ \texttt{pseudo} khi ép biên dịch lại \texttt{.ko}:} Trong giai đoạn sửa mã C và kiểm thử liên tục, việc sử dụng cờ ép buộc \texttt{bitbake -c compile -f mpu6500-imudaq} làm tệp \texttt{mpu6500\_imudaq.ko} trên đĩa mang mã \texttt{inode} mới không khớp với cơ sở dữ liệu theo dõi quyền ảo của tiến trình \texttt{pseudo}, dẫn tới lỗi ở tác vụ \texttt{do\_package}. Quy trình lặp biên dịch module được chuẩn hóa lại bằng cặp lệnh \texttt{bitbake -c clean mpu6500-imudaq \&\& bitbake mpu6500-imudaq}, vừa đảm bảo sạch cơ sở dữ liệu \texttt{pseudo} vừa tận dụng lại toàn bộ \texttt{sstate-cache} của nhân Linux.
+    \item \textbf{Lỗi \texttt{dnf} không tìm thấy gói ở tác vụ \texttt{do\_rootfs} khi đóng gói ảnh cuối:} Khi tích hợp hoàn chỉnh \texttt{imu-collector} và custom driver vào \texttt{imudaq-image.bb} để build ảnh \texttt{.wic.gz} cuối cùng, BitBake chạy qua 5,717/5,718 tác vụ nhưng dừng lỗi tại \texttt{do\_rootfs}:
+\begin{lstlisting}[style=termstyle]
+No match for argument: kernel-module-mpu6500-imudaq
+Error: Unable to find a match: kernel-module-mpu6500-imudaq
+\end{lstlisting}
+    Kiểm tra dữ liệu gói RPM bằng công cụ \texttt{oe-pkgdata-util} trong \texttt{build-opi0} chỉ ra rằng lớp \texttt{module.bbclass} phát sinh tên gói nhị phân thực tế gắn hậu tố phiên bản nhân là \texttt{kernel-module-mpu6500-imudaq-6.6.85}, còn \texttt{kernel-module-mpu6500-imudaq} chỉ là tên ảo (\texttt{RPROVIDES}) nên trình quản lý gói \texttt{dnf} không tự kéo vào kho \texttt{oe-rootfs-repo}. Trong khi đó, gói chính \texttt{mpu6500-imudaq} đã khai báo sẵn \texttt{RDEPENDS:mpu6500-imudaq: kernel-module-mpu6500-imudaq-6.6.85}. Sau khi sửa tên gói trong \texttt{imudaq-image.bb} thành \texttt{mpu6500-imudaq} và chạy lại \texttt{bitbake imu-collector \&\& bitbake imudaq-image}, ảnh hoàn chỉnh đã được biên dịch thành công (0 lỗi).
+\end{enumerate}
+
+\subsubsection{Sản phẩm đầu ra của quy trình Build Yocto}
+
+Kết thúc chu trình biên dịch cuối, thư mục triển khai \texttt{tmp/deploy/images/orange-pi-zero/} ghi nhận đầy đủ các tệp nhị phân và thông tin kiểm kê cho phiên bản \texttt{20261211173131}:
+\begin{itemize}
+    \item Ảnh đĩa khởi động cho thẻ nhớ microSD: \texttt{imudaq-image-orange-pi-zero\allowbreak.rootfs-20261211173131.wic.gz} (dung lượng \textbf{142~MB}), kèm tệp bản đồ khối \texttt{.wic.bmap} (\textbf{3.2~KB}).
+    \item Các tệp hệ thống gốc và truy vết cấu hình: phân vùng \texttt{ext3} (\textbf{453~MB}), bản nén \texttt{tar.gz} (\textbf{136~MB}), hồ sơ mô tả phần mềm SPDX \texttt{.spdx.tar.zst} (\textbf{1.8~MB}), \texttt{.testdata.json} (\textbf{326~KB}) và tệp biến môi trường \texttt{imudaq-image.env} (\textbf{4.7~KB}).
+    \item Tệp kiểm kê gói cài đặt \texttt{.manifest} (\textbf{51~KB}) xác nhận sự hiện diện đầy đủ của ba gói dự án với đúng kiến trúc đích: \texttt{imu-collector cortexa7t2hf\_neon 1.0}, \texttt{kernel-module-mpu6500-imudaq-6.6.85 orange\_pi\_zero 1.0} và \texttt{mpu6500-imudaq orange\_pi\_zero 1.0}; tệp mô-đun nhân \texttt{mpu6500\_imudaq.ko} (kích thước nhị phân \textbf{11,588~byte}) được cài đặt tại \texttt{/lib/modules/6.6.85/updates/mpu6500\_imudaq.ko} và tiện ích thu thập nằm tại \texttt{/usr/bin/imu-capture}.
+\end{itemize}
+
+Với đầu ra là ảnh khởi động \texttt{.wic.gz} cùng mô-đun \texttt{.ko} đã được xác thực ở mức biên dịch và đóng gói, giai đoạn tiếp theo trong quy trình (Mục~4.2) chuyển sang ghi ảnh lên thẻ nhớ microSD, thiết lập toàn bộ phần mềm chạy trực tiếp trên bo mạch Orange Pi Zero và giải quyết các lỗi phát sinh khi tương tác với phần cứng MPU6500 thực tế.
+
+\subsection{Triển khai trên bo mạch đích, Bring-up phần cứng và vòng lặp gỡ lỗi Driver}
+
+Tiếp nhận trực tiếp các sản phẩm biên dịch từ Mục~4.1, giai đoạn này thực hiện ghi ảnh \texttt{.wic.gz} lên thẻ nhớ microSD, thiết lập hệ thống cấu hình và kịch bản thực thi ngay trên bo mạch Orange Pi Zero, đồng thời tiến hành vòng lặp gỡ lỗi phần cứng và trình điều khiển nhân \texttt{mpu6500\_imudaq} cho tới khi đường ống thu thập đạt trạng thái ổn định.
+
+\subsubsection{Ghi ảnh microSD, khắc phục UART và cấu hình SysVinit / SSH}
+
+\begin{enumerate}
+    \item \textbf{Nhận diện thiết bị thẻ nhớ an toàn và nạp ảnh \texttt{.wic.gz}:} Trên máy chủ Fedora, lệnh \texttt{lsblk} mặc định hiển thị ổ NVMe hệ thống (\texttt{nvme0n1}) và thiết bị nén bộ nhớ \texttt{zram0} (8~GiB SWAP). Để tránh ghi nhầm dữ liệu hệ thống, nhóm kiểm tra nhật ký nhân khi cắm đầu đọc thẻ qua \texttt{sudo dmesg | tail -n 20}, xác định chính xác thẻ nhớ 8~GB tại \texttt{/dev/sda} (7.44~GiB), thực hiện ngắt gắn kết các phân vùng cũ (\texttt{umount /dev/sda*}) và ghi ảnh nén bằng lệnh:
+\begin{lstlisting}[style=termstyle]
+gzip -dc imudaq-image-orange-pi-zero.rootfs-*.wic.gz \
+    | sudo dd of=/dev/sda bs=4M conv=fsync status=progress
+\end{lstlisting}
+    \item \textbf{Thiết lập Debug UART và xử lý sự cố đường truyền console:} Cổng nối tiếp \texttt{J3} được kết nối với bộ chuyển đổi USB-UART (mức 3.3~V, 115200~bps). Trong lần kiểm thử đầu, cửa sổ dòng lệnh gặp hiện tượng không gõ được ký tự kèm thông báo \texttt{*** local echo ***} do tiếp xúc dây TX/RX lỏng và chế độ điều khiển luồng phần cứng đang bật. Sau khi kiểm tra vòng lặp (\textit{loopback}) dây nối và tắt điều khiển luồng bằng cờ \texttt{--flow n} (\texttt{sudo picocom -b 115200 --flow n /dev/ttyUSB0} hoặc \texttt{/dev/ttyACM0}), kết nối dòng lệnh console hoạt động ổn định.
+    \item \textbf{Xác định kiến trúc khởi tạo SysVinit và đường dẫn người dùng trên Yocto:} Khác với giả định ban đầu về \texttt{systemd} (\texttt{dropbear.socket} hay \texttt{/etc/systemd/network/}), kiểm tra thực tế trong \texttt{/etc/rc5.d/} xác nhận ảnh \texttt{imudaq-image} vận hành theo cơ chế \textbf{SysVinit} với dịch vụ mạng \texttt{S01networking} và dịch vụ SSH \texttt{S09sshd}. Ngoài ra, thư mục chính của tài khoản \texttt{root} trên bản build Poky được đặt tại \texttt{/home/root} thay vì \texttt{/root} (lưu ý quan trọng khi gắn kết phân vùng \texttt{/dev/sda2} chép tệp trực tiếp từ Fedora). Nhóm cấu hình địa chỉ IP tĩnh \texttt{192.168.50.2/24} cho cổng \texttt{eth0} trong \texttt{/etc/network/interfaces} và nạp khóa công khai Ed25519 từ Fedora vào \texttt{/home/root/.ssh/authorized\_keys}, cho phép thực thi lệnh từ xa qua SSH và truyền luồng dữ liệu tự động không cần nhập mật khẩu.
+\end{enumerate}
+
+\subsubsection{Thành phần phần mềm và kịch bản vận hành trực tiếp trên Orange Pi Zero}
+
+Để biến bo mạch Orange Pi Zero thành nút thu thập rung động tự động và phục vụ quá trình nạp nóng, đối chứng A/B giữa hai trình điều khiển, nhiều tệp cấu hình, mô-đun và kịch bản chuyên biệt đã được tạo và triển khai trực tiếp trên hệ thống tệp gốc của bo mạch. Bảng~\ref{tab:ch4_board_files} tổng hợp đầy đủ vị trí, nguồn gốc triển khai và vai trò của từng thành phần trên thiết bị đích.
+
+\begin{table}[H]
+\centering
+\caption{Danh sách các tệp và kịch bản vận hành trực tiếp trên bo mạch Orange Pi Zero}
+\label{tab:ch4_board_files}
+\footnotesize
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{4.3cm} >{\raggedright\arraybackslash}p{3.2cm} >{\raggedright\arraybackslash}p{7.5cm}@{}}
+\toprule
+\textbf{Đường dẫn trên Bo mạch} & \textbf{Hình thức triển khai} & \textbf{Chức năng và vai trò trong hệ thống} \\
+\midrule
+\texttt{/home/root\allowbreak/mpu6500\_imudaq.ko} (bản test) / \texttt{/lib/modules/6.6.85\allowbreak/updates/...} (bản cuối) & Chép nóng qua SCP khi gỡ lỗi; đóng gói qua \texttt{mpu6500-imudaq\allowbreak\_1.0.bb}. & Custom kernel driver I2C/IIO: kiểm tra \texttt{WHO\_AM\_I = 0x70}, xử lý ngắt xung \texttt{PA6}, đọc lô FIFO 512~byte, nội suy timestamp và đếm \texttt{fifo\_overflow\_count}. \\
+\midrule
+\texttt{/home/root\allowbreak/imu-capture.py} (đóng gói thành \texttt{/usr/bin/imu-capture}) & Tạo khi phát triển Ngày~5; đóng gói qua \texttt{imu-collector\allowbreak\_1.0.bb}. & Bộ đọc IIO character device (\texttt{/dev/iio:deviceX}): cấu hình tần số qua \texttt{sysfs}, giải mã gói 16~byte sang CSV (\texttt{t\_ns,ax\_g,ay\_g,az\_g}) xuất ra tệp hoặc SSH pipe (\texttt{-{}-stdout}). \\
+\midrule
+\texttt{/home/root\allowbreak/switch\_driver.sh} & Script POSIX shell (\texttt{/bin/sh}) viết trên bo mạch phục vụ Ngày~7. & Tự động hóa chuyển nóng quyền điều khiển thiết bị \texttt{0-0068} giữa \texttt{inv-mpu6050-i2c} và \texttt{mpu6500\_imudaq} qua \texttt{unbind}/\texttt{bind} trong \texttt{sysfs}. \\
+\midrule
+\texttt{/home/root\allowbreak/imu-bench-capture.py} & Script Python đo chuẩn hóa trên bo mạch phục vụ Ngày~7. & Tự nhận diện hai driver, đồng bộ cấu hình $\pm 4g$ và bật/tắt kênh tương đương nhau, đo \texttt{cpu\_pct} từ \texttt{/proc/stat} và xuất log \texttt{[BENCH]}. \\
+\midrule
+\texttt{/etc/network\allowbreak/interfaces} & Tệp cấu hình mạng cho dịch vụ \texttt{S01networking}. & Gán IP tĩnh \texttt{192.168.50.2} (\texttt{netmask 255.255.255.0}) cho \texttt{eth0} ngay lúc khởi động, bảo đảm kênh SSH ổn định với Fedora. \\
+\midrule
+\texttt{/home/root/.ssh\allowbreak/authorized\_keys} & Khóa công khai Ed25519 cho dịch vụ \texttt{S09sshd}. & Cho phép Fedora kết nối SSH không mật khẩu để chạy tự động ma trận 24 lượt đo benchmark và nhận luồng CSV từ quạt. \\
+\midrule
+\texttt{/tmp/*.csv} (ví dụ \texttt{/tmp/test10s.csv}) & Sinh ra khi gọi \texttt{imu-capture -{}-out}. & Lưu tạm chuỗi CSV trên bo mạch để kiểm tra nhanh trước khi chuyển sang truyền trực tiếp qua \texttt{-{}-stdout}. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Chi tiết cơ chế phối hợp của hai kịch bản bổ trợ trên bo mạch (\texttt{switch\_driver.sh} và \texttt{imu-bench-capture.py}) thể hiện rõ cách kiểm soát công bằng ở tầng thiết bị:
+\begin{itemize}
+    \item \textbf{\texttt{/home/root/switch\_driver.sh}:} Nhận tham số \texttt{custom} hoặc \texttt{mainline}, tự động kiểm tra và nạp module \texttt{mpu6500\_imudaq.ko} bằng \texttt{insmod} nếu chưa có trong \texttt{lsmod}. Script đọc liên kết tượng trưng \texttt{/sys/bus/i2c/devices/0-0068/driver} để xác định driver đang giữ thiết bị; nếu khác mục tiêu, tiến hành ghi \texttt{0-0068} vào tệp \texttt{unbind} của driver hiện tại (chờ 0.5~giây), rồi ghi \texttt{0-0068} vào \texttt{bind} của driver đích và đọc lại \texttt{/sys/bus/iio/devices/iio:device*/name} để xác thực kết quả hoán đổi.
+    \item \textbf{\texttt{/home/root/imu-bench-capture.py}:} Giải quyết bài toán khác biệt giao diện giữa hai driver khi đo đối chứng: nếu chạy nhánh \texttt{custom} (tìm tên IIO \texttt{mpu6500-imudaq}), script ghi thẳng tần số vào \texttt{in\_accel\_sampling\_frequency} và xóa \texttt{fifo\_overflow\_count = 0}; nếu chạy nhánh \texttt{mainline} (tên IIO \texttt{mpu6500}), script tự động gán trigger \texttt{mpu6500-dev*} vào \texttt{trigger/current\_trigger}, ghi \texttt{0.001196} vào \texttt{in\_accel\_scale} (đưa về cùng dải $\pm 4g$), ghi tần số vào \texttt{sampling\_frequency} và tắt toàn bộ 4 kênh dư thừa (\texttt{in\_anglvel\_\{x,y,z\}\_en}, \texttt{in\_temp\_en}). Cả hai nhánh đều dùng chung vòng lặp đọc không chặn (\texttt{O\_RDONLY | O\_NONBLOCK} với \texttt{select()}) và tính phần trăm tải CPU từ bộ đếm nhân \texttt{/proc/stat} trước/sau phiên đo.
+\end{itemize}
+
+Quy trình chuyển nóng quyền quản lý thiết bị I2C \texttt{0-0068} qua \texttt{sysfs} trong \texttt{switch\_driver.sh} được tóm tắt bằng lưu đồ trên Hình~\ref{fig:ch4_unbind_bind}.
+
+\begin{figure}[H]
+\centering
+\resizebox{0.96\textwidth}{!}{%
+\begin{tikzpicture}[
+    font=\footnotesize,
+    node distance=0.45cm and 0.65cm,
+    proc/.style={draw=black, thick, rectangle, fill=white, align=center, inner sep=4pt, minimum height=0.85cm},
+    term/.style={draw=black, thick, rounded corners=8pt, fill=white, align=center, inner sep=4pt, minimum height=0.8cm},
+    dec/.style={draw=black, thick, diamond, aspect=2.2, fill=white, align=center, inner sep=2pt},
+    arr/.style={-{Stealth[length=2.1mm]}, thick, draw=black}
+]
+    \node[term] (s) {\texttt{switch\_driver.sh}\\\texttt{<custom|mainline>}};
+    \node[dec, right=0.55cm of s] (d1) {Đích = \texttt{custom} \&\\chưa \texttt{insmod}?};
+    \node[proc, below=0.55cm of d1] (ins) {\texttt{insmod}\\\texttt{mpu6500\_imudaq.ko}};
+    \node[proc, right=0.65cm of d1] (chk) {Đọc symlink\\driver giữ \texttt{0-0068}};
+    \node[dec, right=0.6cm of chk] (d2) {Đã đúng\\driver đích?};
+    \node[proc, below=0.55cm of d2] (ub) {Ghi \texttt{0-0068} $\to$ \texttt{unbind}\\chờ \texttt{0.5s} $\to$ ghi \texttt{bind}};
+    \node[term, right=0.65cm of d2] (ok) {Đọc \texttt{iio:device*/name}\\Xác nhận hoàn tất};
+
+    \draw[arr] (s) -- (d1);
+    \draw[arr] (d1) -- node[right, font=\scriptsize]{Có} (ins);
+    \draw[arr] (d1) -- node[above, font=\scriptsize]{Không} (chk);
+    \draw[arr] (ins.east) -| (chk.south);
+    \draw[arr] (chk) -- (d2);
+    \draw[arr] (d2) -- node[above, font=\scriptsize]{Có} (ok);
+    \draw[arr] (d2) -- node[right, font=\scriptsize]{Chưa} (ub);
+    \draw[arr] (ub.east) -| (ok.south);
+\end{tikzpicture}%
+}
+\vspace{0.35cm}
+\caption{Lưu đồ cơ chế chuyển nóng driver \texttt{unbind}/\texttt{bind} cho thiết bị \texttt{0-0068} trong \texttt{switch\_driver.sh}}
+\label{fig:ch4_unbind_bind}
+\end{figure}
+
+\subsubsection{Vòng lặp nạp nóng, kiểm thử và gỡ lỗi phần cứng -- kernel driver thực tế}
+
+Trong quá trình nạp thử nhiều phiên bản \texttt{mpu6500\_imudaq.ko} lên Orange Pi Zero và chạy kiểm tra tương tác với cảm biến MPU6500 thật, nhóm đã phát hiện và xử lý tuần tự bốn sự cố kỹ thuật trọng yếu:
+
+\begin{enumerate}
+    \item \textbf{Lỗi kẹt ngắt cạnh lên trên chân \texttt{PA6} (\texttt{IRQ~45}):} Ở phiên bản driver ban đầu, hàm \texttt{mpu6500\_hw\_init()} cấu hình thanh ghi \texttt{INT\_PIN\_CFG} (\texttt{0x37}) bằng giá trị \texttt{0x30} (\texttt{MPU6500\_BIT\_LATCH\_INT\_EN | MPU6500\_BIT\_INT\_ANYRD\_2CLR}). Do nhân Linux đăng ký bắt cạnh lên (\texttt{IRQF\_TRIGGER\_RISING}), nếu một sự kiện ngắt mới phát sinh trước khi luồng \texttt{mpu6500\_irq\_thread()} kịp đọc giải phóng cờ, chế độ chốt mức giữ chân \texttt{INT} ở mức cao liên tục làm mất mọi cạnh lên tiếp theo (\textit{interrupt stuck}). Nhóm đã loại bỏ bit latch, đổi giá trị thanh ghi \texttt{0x37} sang \texttt{0x10} (chế độ phát xung ngắn 50~$\mu$s, xóa khi đọc) và bổ sung bước đọc xả thanh ghi \texttt{INT\_STATUS} (\texttt{0x3A}) ngay sau khi bật ngắt ở cuối hàm \texttt{mpu6500\_buffer\_postenable()}.
+    \item \textbf{Lỗi bộ đếm ngắt giữ giá trị \texttt{0} do đấu dây nhầm chân vật lý:} Sau khi kiểm tra bằng công cụ \texttt{i2cget} xác nhận thanh ghi \texttt{0x37} đã mang đúng giá trị \texttt{0x10}, kiểm tra \texttt{grep mpu6500 /proc/interrupts} vẫn trả về \texttt{0} lần ngắt. Rà soát trực tiếp đầu cắm header phát hiện chân \texttt{INT} trên module MPU6500 chưa nối về Pin~7 (\texttt{PA6}) do trước đó cắm nhầm sang chân chọn địa chỉ \texttt{AD0}. Sau khi đấu nối lại đúng sơ đồ 5 dây (để trống \texttt{AD0}, nối \texttt{INT} $\leftrightarrow$ Pin~7), bộ đếm \texttt{IRQ~45} lập tức tăng đúng theo tần số lấy mẫu.
+    \item \textbf{Lỗi khóa bus I2C và treo thao tác gỡ driver ở tần số 500~Hz:} Khi chạy thử nghiệm \texttt{imu-capture.py --rate 500} trên dây nối jumper rời (20--30~cm) tại tốc độ bus \texttt{i2c-0} 400~kHz, bộ điều khiển \texttt{mv64xxx} mất đồng bộ ACK/SDA và xuất hiện liên tiếp thông báo lỗi trên Debug UART mỗi $\sim 2$~giây:
+\begin{lstlisting}[style=termstyle]
+i2c i2c-0: mv64xxx: I2C bus locked, block: 1, time_left: 0
+\end{lstlisting}
+    Về mặt định lượng, cần khẳng định hiện tượng này \textbf{không phải do cạn băng thông bus I2C}: ở 500~Hz, lưu lượng dữ liệu hữu ích chỉ đạt $500 \times 6 = 3{,}000~\text{byte/s}$ ($\approx 3~\text{KB/s}$); ngay cả khi tính đầy đủ cả 3 giao dịch SMBus mỗi chu kỳ (\texttt{INT\_STATUS} + \texttt{FIFO\_COUNTH/L} + \texttt{FIFO\_R\_W} $\approx 15~\text{byte} \times 10~\text{bit} = 150~\text{bit}$), lưu lượng thực tế chỉ khoảng $\mathbf{75~\text{kbps}}$, vẫn nhỏ hơn nhiều so với giới hạn 400~kbps của chế độ Fast Mode. Nguyên nhân hợp lý hơn nằm ở sự kết hợp giữa \textbf{mật độ chuyển trạng thái START/STOP cao} (1,500 giao dịch SMBus/giây), \textbf{suy hao sườn xung và điện dung ký sinh trên dây jumper rời 20--30~cm} làm slave dễ giữ đường SDA ở mức thấp khi sai đồng bộ, cùng đặc tính thiếu cơ chế phục hồi bus phần cứng trên nhánh cấu hình hiện tại. Đáng chú ý, khi bus bị khóa, luồng \texttt{mpu6500\_irq\_thread()} giữ khóa đồng bộ \texttt{mutex\_lock(\&data->lock)} trong lúc chờ giao dịch I2C trả về, khiến thao tác ngắt (\texttt{Ctrl+C}) và lệnh \texttt{poweroff} bị chặn chờ trên cùng \texttt{mutex} (phải dùng \texttt{sync} kết hợp \texttt{/proc/sysrq-trigger} hoặc \texttt{halt -f}). Trong giới hạn thời gian và dụng cụ của giai đoạn này, nhóm chưa đo kiểm dạng sóng vật lý bằng dao động ký hay thử nghiệm lại ở 100~kHz/dây ngắn; do đó, vì thực nghiệm lặp lại xác nhận tại \textbf{100~Hz} và \textbf{200~Hz} không phát sinh lỗi khóa bus, \textbf{200~Hz} được chọn làm tần số vận hành ổn định cho các bước Mục~4.3--4.4.
+    \item \textbf{Phục hồi kết nối SSH và phân tách phiên làm việc:} Trong quá trình thao tác cắm lại cảm biến hoặc chạy thử lệnh nhanh trên bo mạch, một phiên kiểm tra từng gặp rớt kết nối mạng (\texttt{Connection to 192.168.50.2 closed}); nhóm đã kiểm tra lại trạng thái nhân qua Debug UART (\texttt{uptime}, \texttt{i2cdetect -y 0}) để phân biệt rõ lỗi rớt liên kết vật lý với lỗi treo nhân, đồng thời chuẩn hóa việc giữ nguyên terminal UART giám sát song song với các lệnh SSH từ máy trạm Fedora.
+\end{enumerate}
+
+\subsubsection{Kết quả kiểm chứng Bring-up phần cứng và vận hành Driver}
+
+Sau khi hoàn thiện các bản vá driver, nạp ảnh đóng gói cuối từ Mục~4.1 và cố định đấu nối phần cứng, kết quả kiểm tra trực tiếp trên bo mạch Orange Pi Zero thông qua UART và SSH xác nhận toàn bộ tầng phần cứng, Device Tree, IIO và cơ chế hoán đổi \texttt{unbind}/\texttt{bind} hoạt động chính xác:
+
+\begin{lstlisting}[style=termstyle]
+root@orange-pi-zero:~# uname -a
+Linux orange-pi-zero 6.6.85 #1 SMP Fri Mar 28 20:59:57 UTC 2025 armv7l GNU/Linux
+root@orange-pi-zero:~# cat /proc/device-tree/model; echo ""
+Xunlong Orange Pi Zero
+root@orange-pi-zero:~# i2cdetect -y 0
+     0  1  2  3  4  5  6  7  8  9  a  b  c  d  e  f
+00:                         -- -- -- -- -- -- -- --
+...
+60: -- -- -- -- -- -- -- -- UU -- -- -- -- -- -- --
+70: -- -- -- -- -- -- -- --
+\end{lstlisting}
+
+Ký hiệu \texttt{UU} tại địa chỉ \texttt{0x68} khẳng định cảm biến MPU6500 đã phản hồi ACK trên bus \texttt{i2c-0} và được trình điều khiển nhân giữ quyền sở hữu hợp lệ. Tiếp tục kiểm tra giao diện IIO xuất ra bởi \texttt{mpu6500\_imudaq.ko} và bảng ngắt hệ thống:
+
+{\scriptsize
+\begin{lstlisting}[style=termstyle]
+root@orange-pi-zero:~# lsmod | grep mpu
+mpu6500_imudaq         12288  -2
+root@orange-pi-zero:~# ls -la /sys/bus/iio/devices/iio:device0/
+drwxr-xr-x 2 root root    0 ... buffer
+-rw-r--r-- 1 root root 4096 ... fifo_overflow_count
+-rw-r--r-- 1 root root 4096 ... in_accel_sampling_frequency
+-rw-r--r-- 1 root root 4096 ... in_accel_scale
+-rw-r--r-- 1 root root 4096 ... in_accel_x_raw
+-rw-r--r-- 1 root root 4096 ... in_accel_y_raw
+-rw-r--r-- 1 root root 4096 ... in_accel_z_raw
+-r--r--r-- 1 root root 4096 ... name
+lrwxrwxrwx 1 root root    0 ... of_node -> .../soc/i2c@1c2ac00/mpu6500@68
+-r--r--r-- 1 root root 4096 ... sampling_frequency_available
+drwxr-xr-x 2 root root    0 ... scan_elements
+root@orange-pi-zero:~# cat /sys/bus/iio/devices/iio:device0/name
+mpu6500-imudaq
+root@orange-pi-zero:~# cat /sys/bus/iio/devices/iio:device0/fifo_overflow_count
+0
+root@orange-pi-zero:~# grep -E "CPU0|mpu6500" /proc/interrupts
+           CPU0       CPU1       CPU2       CPU3
+ 45:     211382          0          0          0  sunxi_pio_edge   6 Edge      mpu6500_imudaq
+\end{lstlisting}
+}
+
+Bộ đếm ngắt trên đường dây \texttt{IRQ~45} (\texttt{sunxi\_pio\_edge 6 Edge}) đạt \texttt{211,382} lần kích hoạt liên tục trên lõi \texttt{CPU0} cùng thuộc tính \texttt{fifo\_overflow\_count = 0}, cho thấy cơ chế xung ngắn 50~$\mu$s và đọc lô FIFO không xuất hiện hiện tượng kẹt ngắt trong toàn bộ các phiên thử nghiệm. Song song đó, nhật ký \texttt{dmesg} ghi nhận chu trình chuyển nóng qua lại giữa \texttt{inv-mpu6050-i2c} và \texttt{mpu6500\_imudaq} thực thi hàm \texttt{remove()}/\texttt{probe()} sạch mà không phát sinh lỗi kernel oops hay cảnh báo giải phóng tài nguyên:
+
+{\scriptsize
+\begin{lstlisting}[style=termstyle]
+[  148.948478] mpu6500_imudaq 0-0068: MPU6500 IMU-DAQ IIO driver registered (IRQ=45, rate=500Hz)
+[  186.669414] mpu6500_imudaq 0-0068: MPU6500 IMU-DAQ driver removed
+[  187.200349] inv-mpu6050-i2c 0-0068: mounting matrix not found: using identity...
+...
+[  574.268018] mpu6500_imudaq 0-0068: MPU6500 IMU-DAQ IIO driver registered (IRQ=45, rate=500Hz)
+[ 2052.443950] mpu6500_imudaq 0-0068: MPU6500 IMU-DAQ driver removed
+[ 2052.963541] inv-mpu6050-i2c 0-0068: mounting matrix not found: using identity...
+...
+[ 2441.128427] mpu6500_imudaq 0-0068: MPU6500 IMU-DAQ IIO driver registered (IRQ=45, rate=500Hz)
+\end{lstlisting}
+}
+
+Khi phần cứng bo mạch, các script trên \texttt{/home/root/}, đường ống đọc 16~byte ra CSV và cơ chế chuyển đổi nóng \texttt{unbind}/\texttt{bind} đã thông suốt ở tần số 100~Hz và 200~Hz, quy trình chuyển sang giai đoạn tiếp theo (Mục~4.3): kết nối máy trạm Fedora với bo mạch để tự động hóa phép đo đối chứng hiệu năng A/B và thử tải độ bền dài hạn.
+
+\subsection{Xây dựng hệ thống Benchmark tự động và Đánh giá đối chứng A/B}
+
+Từ nền tảng bo mạch đã vận hành ổn định với khả năng chuyển nóng hai driver qua \texttt{switch\_driver.sh} ở Mục~4.2, giai đoạn này kết nối thiết bị biên với máy trạm Fedora qua SSH để xây dựng bộ công cụ tự động hóa đo kiểm, khắc phục sai lệch phát sinh trong kịch bản chạy tải và thu thập bộ số liệu đối chứng A/B khách quan giữa driver chuẩn \texttt{inv-mpu6050-i2c} và custom driver \texttt{mpu6500\_imudaq}.
+
+\subsubsection{Kiến trúc phối hợp Target--Host và bộ công cụ tự động hóa}
+
+Để thực hiện ma trận đo 24 phiên liên tiếp (2~driver $\times$ 2~tần số $\times$ 2~chế độ tải $\times$ 3~lần lặp $\times$ 30~giây) mà không có sai số thao tác thủ công, cảm biến MPU6500 được đặt nằm yên trên mặt bàn cố định nhằm loại bỏ rung động cơ học bên ngoài. Quy trình phối hợp giữa hai máy được tự động hóa qua hai tệp chính trên máy trạm Fedora:
+
+\begin{itemize}
+    \item \textbf{Kịch bản điều phối \texttt{results/benchmark/run\_ab\_benchmark.sh}:} Chạy trên Fedora và điều khiển bo mạch \texttt{root@192.168.50.2} qua kết nối SSH không mật khẩu đã thiết lập ở Mục~4.2. Ở mỗi nhánh \texttt{driver} (\texttt{mainline}, \texttt{custom}), script gọi \texttt{/home/root/switch\_driver.sh} để chuyển quyền điều khiển \texttt{0-0068}, sau đó chạy tuần tự hai trạng thái \textit{Idle} và \textit{Loaded}. Ở pha \textit{Loaded}, hàm \texttt{start\_cpu\_load()} khởi chạy từ xa một tiến trình Python dùng \texttt{multiprocessing} tạo 2 luồng tính toán dấu phẩy động liên tục trên SoC Allwinner H2+ 4 nhân (sinh tải nền cố định $\sim 50\%$ CPU mà không cần cài đặt thêm gói \texttt{stress-ng} vào ảnh hệ điều hành tối giản). Ở mỗi lượt đo 30~giây tại 100~Hz và 200~Hz, script gọi \texttt{/home/root/imu-bench-capture.py}, chuyển luồng dữ liệu CSV (\texttt{stdout}) về lưu tại \texttt{data/benchmark/\$\{drv\}\_\$\{rate\}hz\_\$\{load\}\_r\$\{r\}.csv} và nối dòng thống kê \texttt{[BENCH]} (\texttt{stderr}) vào \texttt{bench\_log.txt}.
+    \item \textbf{Chương trình phân tích \texttt{analysis/qc\_analyzer.py}:} Đọc \texttt{bench\_log.txt} bằng biểu thức chính quy để trích xuất \texttt{samples}, \texttt{eff\_hz}, \texttt{cpu\_pct} và \texttt{overflow}; đồng thời quét toàn bộ 24 tệp CSV (cùng tệp thử bền 10~phút) để tính chu kỳ trung bình thực đo $\overline{\Delta t}$, độ lệch chuẩn $\sigma(\Delta t)$, \textbf{Timestamp Jitter chuẩn hóa} $J_{\text{p99}} = P_{99}(|\Delta t_i - \overline{\Delta t}|)$ (loại trừ sai số hệ thống $+1.7\%$ của dao động nội MPU6500), thống kê $\text{mean} \pm \text{std}$ qua 3 lần lặp, đếm số bước $\Delta t < 0$, tổng hợp thành \texttt{ab\_summary.md} và xuất hai biểu đồ \texttt{ab\_comparison.png} cùng \texttt{ab\_dt\_cdf.png}.
+\end{itemize}
+
+\subsubsection{Phát hiện và xử lý lỗi rò tải CPU trong kịch bản đo tự động}
+
+Trong lần thực thi ma trận đo đầu tiên, việc kiểm tra chéo log \texttt{bench\_log.txt} đã phát hiện một sai lệch bất thường ở cột tải CPU: trong khi nhánh \texttt{mainline idle} tiêu thụ \texttt{10.42\%} (100~Hz) và \texttt{20.45\%} (200~Hz), rồi tăng lên \texttt{50.50\%--50.94\%} ở pha \texttt{mainline loaded}, thì sang đến nhánh \textbf{\texttt{custom idle}} mức sử dụng CPU lại bị giữ ở ngưỡng \textbf{\texttt{50.47\%--50.95\%}} và \textbf{\texttt{custom loaded}} tăng vọt lên \textbf{\texttt{99.96\%}}.
+
+Phân tích tiến trình trên bo mạch chỉ ra nguyên nhân gốc rễ nằm ở hàm \texttt{stop\_cpu\_load()} trong phiên bản đầu của \texttt{run\_ab\_benchmark.sh}: trên môi trường shell tối giản BusyBox, việc gửi tín hiệu hủy theo PID tiến trình cha không dọn sạch được hai tiến trình con do mô-đun \texttt{multiprocessing} tách nhánh, dẫn đến việc cặp tiến trình đốt CPU tiếp tục chạy ngầm sang toàn bộ pha đo \texttt{custom} kế tiếp. Dù sự cố này vô tình giúp kiểm chứng phiên chạy bền 10~phút liên tiếp dưới mức tải cực đại \textbf{100.00\% CPU} ngay sau đó, bộ số liệu A/B bắt buộc phải đo lại trong điều kiện tải nền công bằng.
+
+Nhóm đã sửa hàm \texttt{stop\_cpu\_load()} trong \texttt{run\_ab\_benchmark.sh} bằng lệnh \texttt{killall -9 python3 2>/dev/null || true} (kết hợp \texttt{trap stop\_cpu\_load EXIT} và gọi dọn sạch sẵn ngay trước vòng lặp đo chính), bảo đảm an toàn vì mọi tiến trình \texttt{imu-bench-capture.py} của lượt đo trước đều đã thoát trước khi dọn tải. Sau khi chạy lại toàn bộ 24 phiên đo và tổng hợp bằng \texttt{qc\_analyzer.py}, bộ số liệu sạch đã phản ánh đúng hành vi thực của hai trình điều khiển.
+
+\subsubsection{Kết quả định lượng 24 lượt đo đối chứng A/B và thử bền 10~phút}
+
+Kết quả định lượng từ 24 phiên đo đối chứng (báo cáo kèm $\text{mean} \pm \text{std}$ qua 3 lần lặp và Timestamp Jitter chuẩn hóa theo $\overline{\Delta t}$) được tổng hợp trong Bảng~\ref{tab:ch4_ab_benchmark}, minh họa bằng biểu đồ cột trên Hình~\ref{fig:ch4_ab_comp} và phân phối tích lũy thực nghiệm (ECDF) trên Hình~\ref{fig:ch4_ab_cdf}.
+
+\begin{table}[H]
+\centering
+\caption{Kết quả đo đối chứng A/B giữa \texttt{inv-mpu6050-i2c} (Mainline) và \texttt{mpu6500\_imudaq} (Custom) với Timestamp Jitter chuẩn hóa theo chu kỳ thực đo $\overline{\Delta t}$}
+\label{tab:ch4_ab_benchmark}
+\scriptsize
+\setlength{\tabcolsep}{2.3pt}
+\begin{tabular}{@{}l c c c c c c c c c@{}}
+\toprule
+\textbf{Driver} & \textbf{Tần số} & \textbf{Tải} & \textbf{Mẫu TB} & \textbf{$\overline{\Delta t}$ (ms)} & \textbf{$\sigma(\Delta t)$} & \textbf{CPU (\%)} & \textbf{Jitter p99*} & \textbf{$\Delta t_{\max}$ /} & \textbf{Over-} \\
+ & & & & \textbf{($f_{\text{thực}}$ Hz)} & \textbf{(ms)} & \textbf{(mean$\pm$sd)} & \textbf{(ms, mean$\pm$sd)} & \textbf{$\Delta t < 0$} & \textbf{flow} \\
+\midrule
+\texttt{mainline} & 100~Hz & Idle   & 3048.7 & 9.843 (101.59) & 0.042 & 9.84$\pm$0.41  & 0.068$\pm$0.002 & 10.000 / 0  & N/A \\
+\texttt{custom}   & 100~Hz & Idle   & 3051.3 & 9.832 (101.71) & 1.313 & 9.98$\pm$0.27  & 3.950$\pm$0.055 & 15.619 / 0  & 0   \\
+\midrule
+\texttt{mainline} & 100~Hz & Loaded & 3046.3 & 9.833 (101.70) & 0.019 & 50.50$\pm$0.01 & 0.023$\pm$0.017 & 10.200 / 0  & N/A \\
+\texttt{custom}   & 100~Hz & Loaded & 3049.7 & 9.831 (101.72) & 0.211 & 50.43$\pm$0.00 & 0.608$\pm$0.301 & 10.000 / 0  & 0   \\
+\midrule
+\texttt{mainline} & 200~Hz & Idle   & 6102.3 & 4.932 (202.75) & 0.027 & 19.33$\pm$0.74 & 0.037$\pm$0.002 & 4.981 / 0   & N/A \\
+\texttt{custom}   & 200~Hz & Idle   & 6101.3 & 4.916 (203.42) & 1.943 & 19.63$\pm$0.77 & 4.514$\pm$0.107 & 11.185 / 29 & 0   \\
+\midrule
+\texttt{mainline} & 200~Hz & Loaded & 6102.3 & 4.916 (203.44) & 0.006 & 50.97$\pm$0.03 & 0.016$\pm$0.000 & 5.100 / 0   & N/A \\
+\texttt{custom}   & 200~Hz & Loaded & 6102.7 & 4.916 (203.43) & 0.127 & 50.82$\pm$0.06 & 0.302$\pm$0.142 & 5.547 / 0   & 0   \\
+\bottomrule
+\end{tabular}
+\par\vspace{3pt}\raggedright\scriptsize *Ghi chú: \texttt{Jitter p99*} là $P_{99}(|\Delta t_i - \overline{\Delta t}|)$ nhằm tách riêng dao động gán dấu thời gian khỏi độ lệch tần số thạch anh nội $+1.7\%$ của MPU6500.
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.98\textwidth]{image/ab_comparison.png}
+\vspace{0.6cm}
+\caption{So sánh Timestamp Jitter p99 chuẩn hóa và mức tiêu thụ CPU toàn hệ thống (mean $\pm$ std)}
+\label{fig:ch4_ab_comp}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.98\textwidth]{image/ab_dt_cdf.png}
+\vspace{0.6cm}
+\caption{Hàm phân phối tích lũy thực nghiệm (ECDF) của sai lệch dấu thời gian $|\Delta t - \overline{\Delta t}|$ tại 100~Hz và 200~Hz}
+\label{fig:ch4_ab_cdf}
+\end{figure}
+
+Từ Bảng~\ref{tab:ch4_ab_benchmark}, Hình~\ref{fig:ch4_ab_comp}, Hình~\ref{fig:ch4_ab_cdf} và tệp thử bền 10~phút (\texttt{custom\_200hz\_stability\_10m.csv}, \texttt{stability\_10m.log}), nhóm rút ra năm nhận định kỹ thuật khách quan:
+\begin{enumerate}
+    \item \textbf{Tính toàn vẹn số mẫu và đánh giá trung thực về \texttt{fifo\_overflow\_count}:} Tại cả 100~Hz và 200~Hz, hai driver đều thu đủ $\sim 3{,}050$~mẫu/30~giây ($\overline{\Delta t} \approx 9.83$~ms, $f_{\text{thực}} \approx 101.7$~Hz) và $\sim 6{,}102$~mẫu/30~giây ($\overline{\Delta t} \approx 4.92$~ms, $f_{\text{thực}} \approx 203.4$~Hz). Độ lệch $+1.7\%$ đồng nhất trên cả hai nhánh là sai số bộ dao động nội phần cứng MPU6500. Khác với mainline chỉ ghi cảnh báo \texttt{dev\_warn} vào \texttt{dmesg} (\texttt{N/A} trên \texttt{sysfs}), \texttt{mpu6500\_imudaq} cho phép đọc trực tiếp \texttt{fifo\_overflow\_count = 0} trên cả 12 lượt đo và phiên thử bền 10~phút. \textit{Tuy nhiên, cần ghi nhận trung thực rằng} vì cả 13 phiên đo này đều không phát sinh tràn thật (\texttt{overflow = 0}), nhánh phục hồi tràn (\texttt{INT\_STATUS \& 0x10} và \texttt{mpu6500\_reset\_fifo()}) mới được xác minh ở mức thiết kế và rà soát mã nguồn, chưa được kiểm chứng bằng phép thử gây lỗi có chủ đích (\textit{fault injection}, như chèn tiến trình \texttt{SCHED\_FIFO} ưu tiên cao khóa lõi \texttt{CPU0} $> 450$~ms) trong giới hạn thời gian hiện tại.
+    \item \textbf{Mức chiếm dụng CPU toàn hệ thống tương đương và vị thế thực sự của Custom Driver:} Ở chế độ \textit{Idle}, mức chiếm dụng CPU của \texttt{custom} tương đương \texttt{mainline} (\texttt{9.98 $\pm$ 0.27\%} so với \texttt{9.84 $\pm$ 0.41\%} tại 100~Hz; \texttt{19.63 $\pm$ 0.77\%} so với \texttt{19.33 $\pm$ 0.74\%} tại 200~Hz), và ở chế độ \textit{Loaded} hai nhánh đều nằm quanh \texttt{50.43\%--50.97\%}. Kết quả này cho thấy chi phí CPU bị chi phối chủ yếu bởi giao dịch I2C 400~kHz và tần suất đánh thức ngắt hơn là lớp trừu tượng \texttt{regmap}. Do đó, giá trị thực sự của \texttt{mpu6500\_imudaq} không nằm ở việc giảm tải CPU, mà ở \textbf{kiến trúc chuyên biệt tinh gọn 505 LOC (nhỏ hơn 7.86 lần so với 3,969 LOC của mainline), loại bỏ bus \texttt{i2c-1} và lớp trigger thừa, tắt cứng Gyroscope tối ưu 85 mẫu FIFO và cung cấp giao diện kiểm toán mất mẫu \texttt{fifo\_overflow\_count} trên \texttt{sysfs}}.
+    \item \textbf{Phân tích sâu sai khác Timestamp Jitter và vai trò phép chuẩn hóa theo $\overline{\Delta t}$:} Nếu tính theo chu kỳ danh định $1000/f_s$, \texttt{mainline} bị gán oan mức jitter \texttt{0.100--0.200~ms} vốn chủ yếu do sai số đồng hồ nội $+1.7\%$ ($\sim 0.168$~ms ở 100~Hz). Sau khi chuẩn hóa về $|\Delta t - \overline{\Delta t}|$, \texttt{mainline} đạt độ mịn dấu thời gian rất cao: \texttt{0.068~ms} (100~Hz Idle), \texttt{0.023~ms} (100~Hz Loaded), \texttt{0.037~ms} (200~Hz Idle) và \texttt{0.016~ms} (200~Hz Loaded), với $\sigma(\Delta t) = 0.006\text{--}0.042$~ms nhờ lưu mốc ngay trong top-half (\texttt{iio\_pollfunc\_store\_time}) và làm mượt chu kỳ bằng \texttt{inv\_sensors\_timestamp\_interrupt}~\cite{linux_inv_mpu6050}. Ngược lại, \texttt{mpu6500\_imudaq} (v1) lấy \texttt{iio\_get\_time\_ns()} sau khi đọc xong I2C ở bottom-half (Hình~\ref{fig:ch3_int_timing}b), nên khi \textit{Idle} chịu trễ đánh thức \texttt{cpuidle} dẫn tới \texttt{p99* = 3.950--4.514~ms} ($\sigma = 1.313\text{--}1.943$~ms); khi sang \textit{Loaded} CPU duy trì trạng thái thức nên \texttt{p99*} giảm mạnh xuống \texttt{0.608~ms} (100~Hz) và \texttt{0.302~ms} (200~Hz).
+    \item \textbf{Phát hiện hiệu ứng bước nhảy âm ($\Delta t < 0$) khi nội suy lùi lô:} Đồ thị ECDF (Hình~\ref{fig:ch4_ab_cdf}) và cột $\Delta t < 0$ trong Bảng~\ref{tab:ch4_ab_benchmark} cũng làm lộ một hệ quả tinh tế của công thức nội suy $t_i = \text{now\_ns} - (N - 1 - i)\cdot \text{dt\_ns}$: khi lô trước bị trễ \texttt{cpuidle} khiến \texttt{now\_ns} bị đẩy lùi về sau nhưng lô kế tiếp ($N \ge 2$) được đọc nhanh hơn và trừ lùi theo chu kỳ danh định $5.0$~ms, mốc $t_0$ của lô mới có thể nhỏ hơn mốc cuối của lô trước (\texttt{29} lần ở nhánh \texttt{custom 200~Hz idle} và \texttt{13/122,064} mẫu = \texttt{0.0107\%}, $\Delta t_{\min} = -2.999$~ms trong phiên 10~phút). Phát hiện này chỉ ra chính xác lý do phiên bản v2 trong Chương~5 cần chuyển điểm lấy mốc về *top-half* kết hợp bộ ước lượng chu kỳ thực đo.
+    \item \textbf{Kết quả phiên thử bền 10~phút dưới tải 100\% CPU:} Trong phiên chạy liên tục \texttt{599.96~giây} ở 200~Hz dưới mức tải bão hòa 4 nhân (\texttt{cpu\_pct = 100.00\%}), đường ống \texttt{custom} thu đủ \textbf{122,065~mẫu} tại tốc độ hiệu dụng \textbf{203.45~Hz} ($\overline{\Delta t} = 4.9151$~ms, $\sigma(\Delta t) = 0.2315$~ms, $J_{\text{p99}} = 0.8358$~ms, $\Delta t_{\max} = 8.8429$~ms) với \textbf{\texttt{overflow = 0}}, không ghi nhận sự cố OOM, treo nhân hay gián đoạn luồng thu thập trong suốt 10~phút. (Tuy nhiên, do chưa thực hiện giám sát trực tiếp \texttt{/proc/meminfo} hoặc \texttt{kmemleak} trong suốt phiên đo, báo cáo chỉ ghi nhận tính ổn định vận hành liên tục mà không suy diễn thành bằng chứng định lượng về rò rỉ bộ nhớ kernel.)
+\end{enumerate}
+
+Với độ ổn định thu mẫu tại 200~Hz đã được kiểm chứng qua 24 phiên A/B và 10~phút tải bão hòa, toàn bộ phần cứng và công cụ \texttt{imu-capture} được triển khai lên mô hình quạt thật ở giai đoạn tiếp theo (Mục~4.4) để thu thập dữ liệu rung động, kiểm định tách tập không rò rỉ dữ liệu và phân tích phổ FFT.
+
+\subsection{Triển khai thực nghiệm quạt, hiệu chuẩn ngưỡng và kiểm thử ứng dụng}
+
+Tiếp nhận đường ống thu thập \texttt{imu-capture} đã được chứng minh vận hành ổn định không mất mẫu ở tần số \textbf{200~Hz} từ Mục~4.3, giai đoạn này lắp đặt hệ thống phần cứng lên mô hình động cơ quạt thật, xây dựng tập dữ liệu rung động nhiều trạng thái, giải quyết lỗi sai lệch ngưỡng khi chuyển từ mặt bàn lên bầu quạt và đánh giá độ chính xác của ứng dụng phân tích \texttt{fan\_monitor.py}.
+
+\subsubsection{Gá đặt phần cứng, kịch bản bốn trạng thái và quy trình thu thập 35 tệp CSV}
+
+Trong thực nghiệm ứng dụng, cảm biến MPU6500 được dán mặt lưng phẳng cố định lên đỉnh bầu nhựa bọc động cơ quạt (tránh kênh nghiêng bề mặt linh kiện), dây nối mềm 5 chân hướng ra phía sau để không cản trở luồng gió và cánh quạt; bo mạch Orange Pi Zero cùng cáp Ethernet và bộ chuyển USB-UART được gắn gọn bên hông thân quạt (như đã trình bày ở Hình~\ref{fig:ch3_hw_setup}). Trong suốt quá trình thu mẫu, quạt được giữ cố định một cấp tốc độ gió duy nhất và khóa cơ cấu xoay túp năng nhằm giữ ổn định hướng trục tọa độ tương đối.
+
+Để kiểm chứng khả năng phân biệt độ lớn rung động của ứng dụng, nhóm tạo bốn trạng thái vận hành với hai mức lệch tâm cơ học có kiểm soát bên trong lồng bảo vệ quạt (Hình~\ref{fig:ch4_fan_setup}):
+\begin{enumerate}
+    \item \texttt{OFF / STATIONARY}: Quạt ngắt nguồn hoàn toàn (thu nhiễu nền tĩnh của cảm biến và giá đỡ).
+    \item \texttt{NORMAL}: Cánh quạt nguyên bản cân bằng quay ổn định.
+    \item \texttt{SLIGHT IMBALANCE}: Dán thêm một tấm bìa nhỏ lên một cánh quạt để tạo mất cân bằng nhẹ (Hình~\ref{fig:ch4_fan_setup}a).
+    \item \texttt{SEVERE IMBALANCE}: Kẹp thêm một đồng xu lên tấm bìa nhằm tăng đáng kể khối lượng lệch tâm (Hình~\ref{fig:ch4_fan_setup}b).
+\end{enumerate}
+
+\begin{figure}[H]
+\centering
+\begin{minipage}[b]{0.47\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{image/slight_setup.jpg}
+    \par\vspace{4pt}\small (a) Gắn tấm bìa nhỏ lên cánh quạt (trạng thái \textit{Slight})
+\end{minipage}
+\hfill
+\begin{minipage}[b]{0.47\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{image/severe_setup_w_coin.jpg}
+    \par\vspace{4pt}\small (b) Kẹp thêm đồng xu tăng lệch tâm (trạng thái \textit{Severe})
+\end{minipage}
+\vspace{1cm}
+\caption{Thiết lập thực nghiệm tạo hai mức mất cân bằng cánh quạt có kiểm soát}
+\label{fig:ch4_fan_setup}
+\end{figure}
+
+Luồng dữ liệu được thu thập trực tiếp qua SSH pipe ở mức \textbf{200~Hz} (thời lượng \texttt{10~giây/lượt}) bằng lệnh \texttt{imu-capture --rate 200 --duration 10 --stdout} và lưu về các thư mục phân lớp trên máy trạm Fedora (\texttt{data/off/}, \texttt{data/normal/}, \texttt{data/slight/}, \texttt{data/severe/}). Tổng cộng nhóm thu được \textbf{31 tệp kiểm định} (gồm 6 tệp \texttt{OFF}, 10 tệp \texttt{NORMAL}, 10 tệp \texttt{SLIGHT} và 5 tệp \texttt{SEVERE}) cùng \textbf{4 tệp demo độc lập} (\texttt{data/demo/demo\_*.csv}) ghi hình đồng thời với các video vận hành thực tế (\texttt{off\_state.mp4}, \texttt{normal\_state.mp4}, \texttt{slight\_state.mp4} và \texttt{severe\_state.mp4}), tạo thành bộ dữ liệu thực nghiệm gồm \textbf{35 tệp CSV}.
+
+\subsubsection{Quá trình hiệu chuẩn ngưỡng từ sự cố thực tế và cấu trúc thực thi \texttt{fan\_monitor.py}}
+
+Trong bước dựng ứng dụng và chạy thử trên quạt thật, quá trình hiệu chuẩn ngưỡng và kiểm thử trải qua hai lần điều chỉnh thực tế quan trọng:
+
+\begin{enumerate}
+    \item \textbf{Khắc phục lỗi ngưỡng hiệu chuẩn trên mặt bàn gây báo động giả trên quạt thật:} Ở phiên bản thử nghiệm đầu tiên trên máy trạm Fedora, tệp cấu hình \texttt{analysis/thresholds.json} ban đầu được hiệu chuẩn từ dữ liệu đặt yên cảm biến trên mặt bàn (\texttt{RMS\_base} $\approx 0.03037g$, áp dụng hệ số nhân cứng $1.8\times$ và $3.2\times$ tạo ra \texttt{T1} $= 0.05467g$ và \texttt{T2} $= 0.09719g$ cho 3 trạng thái). Khi đưa cảm biến lên bầu quạt thật ở chế độ \texttt{NORMAL}, rung động cơ học tự nhiên của động cơ đạt $\sim 0.41g$--$0.42g$ --- vượt xa ngưỡng \texttt{0.09719g} --- khiến đồ thị báo động đỏ sai lệch thành \texttt{SEVERE IMBALANCE}. Để khắc phục, nhóm bỏ cơ chế hệ số nhân cứng trên mặt bàn, thu thập mẫu nền thực tế ngay trên bầu quạt, mở rộng mô hình từ 3 lên \textbf{4 trạng thái} (bổ sung ngưỡng \texttt{T0} tách biệt trạng thái tắt \texttt{OFF / STATIONARY} khỏi \texttt{NORMAL}), và tính bộ ngưỡng trung điểm lưu cố định trong \texttt{analysis/thresholds.json}:
+    \begin{itemize}
+        \item Giá trị $RMS_{3D}$ đặc trưng bốn trạng thái: $RMS_{\text{off}} = 0.00449g$, $RMS_{\text{base}} = 0.41458g$ (\textit{Normal}), $RMS_{\text{slight}} = 0.50716g$ (\textit{Slight}), $RMS_{\text{severe}} = 1.48498g$ (\textit{Severe}).
+        \item Ba ngưỡng phân loại được cập nhật thành:
+        \begin{equation}
+        T_0 = 0.20954g, \qquad T_1 = 0.46087g, \qquad T_2 = 0.99607g
+        \end{equation}
+    \end{itemize}
+    \item \textbf{Quy trình xử lý của \texttt{fan\_monitor.py} và hoàn thiện bộ ảnh kiểm định:} Trên máy trạm Fedora, tệp \texttt{analysis/fan\_monitor.py} thực thi bốn hàm chính: \texttt{load\_csv()} đọc chuỗi 4 cột và tính tần số hiệu dụng \texttt{eff\_rate}; \texttt{compute\_window\_rms3d()} chia các cửa sổ 1~giây không chồng lấn, trừ trung bình từng trục (khử thành phần trọng lực DC) rồi tính $RMS_{3D}$; \texttt{classify\_state()} sử dụng giá trị \textbf{trung vị} của các cửa sổ (\texttt{np.median}) để miễn nhiễm với nhiễu đột biến khi bật công tắc khởi động quạt và gán nhãn màu; và \texttt{run\_monitor()} xuất biểu đồ kép (trục thời gian gia tốc 3 trục ở trên, đường $RMS_{3D}$ kèm 3 đường ngưỡng $T_0, T_1, T_2$ và banner kết luận ở dưới). Khi tự động hóa xuất ảnh kiểm định hàng loạt trên thư mục dữ liệu, tập lệnh từng gặp lỗi thiếu tệp tham chiếu \texttt{off\_04.csv}; nhóm đã đối chiếu lại danh sách tệp trong \texttt{data/off/}, bổ sung dữ liệu kiểm định và tự động hóa vòng lặp cho \texttt{fan\_monitor.py} xuất đầy đủ 4 ảnh kiểm định (\texttt{results/figures/val\_*.png}) và 4 ảnh demo (\texttt{results/figures/demo\_*.png}).
+\end{enumerate}
+
+\subsubsection{Kết quả phân loại tách tập độc lập, kiểm tra Clipping và phân tích phổ FFT 1$\times$}
+
+Để loại bỏ rủi ro rò rỉ dữ liệu (\textit{data leakage}) khi đánh giá trên chính các tệp từng tham gia chọn ngưỡng trong \texttt{thresholds.json}, chương trình \texttt{analysis/fan\_fft\_eval.py} thực hiện đồng thời ba kiểm chứng trên toàn bộ \textbf{35 tệp CSV} độc lập (đã xác minh mã băm MD5 khác nhau hoàn toàn): (1) thống kê miền thời gian $RMS_{3D}$, biên độ phổ đỉnh $1\times$ tần số quay ($15\text{--}25$~Hz) và kiểm tra bão hòa thang đo $\pm 4g$ (Bảng~\ref{tab:ch4_fan_results}); (2) đánh giá tách tập \textit{Hold-out} chặt chẽ (\textbf{15 tệp Hiệu chuẩn} gồm nửa đầu mỗi lớp: \texttt{off\_\{04,1,2\}}, \texttt{normal\_01..05}, \texttt{slight\_01..05}, \texttt{severe\_01..02} $\rightarrow$ kiểm tra trên \textbf{20 tệp chưa thấy} gồm 16 tệp chính còn lại và 4 tệp demo); và (3) kiểm định chéo \textit{Stratified 5-Fold Cross-Validation} tính lại ngưỡng độc lập trong từng fold.
+
+\begin{table}[H]
+\centering
+\caption{Thống kê 35 tệp rung động quạt: $RMS_{3D}$, phổ FFT đỉnh $1\times$ [15--25~Hz] và kiểm tra clipping $\pm 4g$}
+\label{tab:ch4_fan_results}
+\scriptsize
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{@{}l c c c c c c@{}}
+\toprule
+\textbf{Trạng thái} & \textbf{Tệp} & \textbf{$RMS_{3D}$ [min--max]} & \textbf{$RMS_{3D}$} & \textbf{Đỉnh FFT $1\times$ ($g$)} & \textbf{$f_{1\times}$} & \textbf{$\max|a|$ (\% FS)} \\
+ & \textbf{($n$)} & \textbf{($g$)} & \textbf{TB $\pm$ SD ($g$)} & \textbf{[min--max] (TB)} & \textbf{(Hz)} & \textbf{/ Clipping} \\
+\midrule
+\texttt{OFF}    & 7  & 0.0043--0.0046 & 0.0045$\pm$0.0001 & 0.0003--0.0005 (0.0004) & 16.4--23.9 & 1.064 (26.6\%) / 0 \\
+\midrule
+\texttt{NORMAL} & 11 & 0.4000--0.4381 & 0.4133$\pm$0.0101 & 0.0143--0.0221 (0.0188) & 17.6--24.7 & 1.226 (30.6\%) / 0 \\
+\midrule
+\texttt{SLIGHT} & 11 & 0.4941--0.5406 & 0.5061$\pm$0.0131 & 0.1676--0.3635 (0.2790) & 20.8--21.5 & 1.356 (33.9\%) / 0 \\
+\midrule
+\texttt{SEVERE} & 6  & 1.4828--1.5411 & 1.5066$\pm$0.0245 & 0.8002--1.3431 (1.0869) & 19.5--20.1 & 3.804 (95.1\%) / 0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Từ Bảng~\ref{tab:ch4_fan_results}, Hình~\ref{fig:ch4_fan_plots}, Hình~\ref{fig:ch4_fan_fft} và Hình~\ref{fig:ch4_fan_eval}, bốn kết luận kỹ thuật nổi bật được rút ra:
+\begin{enumerate}
+    \item \textbf{Phân tích phổ FFT giải quyết điểm yếu khoảng cách hẹp giữa \texttt{NORMAL} và \texttt{SLIGHT}:} Ở miền thời gian, khoảng cách giữa biên trên của \texttt{NORMAL} (\texttt{0.4381g}) và biên dưới của \texttt{SLIGHT} (\texttt{0.4941g}) khá hẹp (tỷ số trung bình chỉ \textbf{1.22$\times$}, biên gần nhất \textbf{1.13$\times$}, cách nhau \texttt{+0.056g}). Ngược lại, khi chuyển sang miền tần số bằng FFT cửa sổ Hann (Hình~\ref{fig:ch4_fan_fft}), biên độ tại đỉnh $1\times$ tần số quay vọt từ trung bình \texttt{0.0188g} (\texttt{NORMAL}) lên \texttt{0.2790g} (\texttt{SLIGHT}) --- \textbf{tỷ số tách biệt tăng vọt lên 14.8$\times$} (biên gần nhất \textbf{7.6$\times$}, từ \texttt{0.0221g} lên \texttt{0.1676g}). Hơn nữa, phổ FFT của \texttt{SLIGHT} đạt đỉnh sắc nét tại trung bình \texttt{21.02~Hz} ($\approx 1{,}261$~RPM), còn khi kẹp đồng xu ở \texttt{SEVERE}, tần số quay giảm nhẹ xuống \texttt{19.78~Hz} ($\approx 1{,}187$~RPM) do tăng tải cản khí động, đồng thời xuất hiện rõ các họa âm cơ học bậc cao $2\times$ ($\sim 39.4$~Hz) và $3\times$ ($\sim 59.1$~Hz) phù hợp với lý thuyết chẩn đoán mất cân bằng rotor~\cite{randall_2021,scheffer_2004}.
+    \item \textbf{Kết quả đánh giá tách tập Hold-out và Stratified 5-Fold CV:} Với tập hiệu chuẩn độc lập 15 tệp, bộ ngưỡng trung điểm cho $RMS_{3D}$ (\texttt{T0 = 0.20954g}, \texttt{T1 = 0.46087g}, \texttt{T2 = 1.01011g}) và cho đỉnh $1\times$ FFT (\texttt{F0 = 0.01020g}, \texttt{F1 = 0.15338g}, \texttt{F2 = 0.67660g}) đều phân loại chính xác \textbf{20/20 (100.0\%)} trên tập kiểm tra chưa thấy (gồm 16 tệp chính và 4 tệp demo). Tương tự, phép kiểm định chéo \textit{Stratified 5-Fold CV} trên toàn bộ 35 tệp đạt \textbf{35/35 (100.0\%)} ở cả hai đặc trưng với đường chéo ma trận nhầm lẫn \texttt{[7, 11, 11, 6]} (Hình~\ref{fig:ch4_fan_eval}).
+    \item \textbf{Kiểm tra định lượng hiện tượng cắt đỉnh (\textit{Clipping}) ở thang $\pm 4g$:} Quét toàn bộ mẫu gia tốc thô trên 35 tệp ghi nhận \textbf{0 mẫu chạm ngưỡng bão hòa ($\ge 3.99g$)}; biên độ lớn nhất đo được là \texttt{3.8037g} tại \texttt{demo\_severe.csv} và \texttt{3.6382g} tại \texttt{severe\_01.csv}. Dù chưa xảy ra cắt đỉnh, mức \textbf{95.1\% toàn thang đo $\pm 4g$} chứng tỏ biên dự trữ an toàn chỉ còn dưới 5\% --- đây là căn cứ định lượng rõ ràng để khuyến nghị chuyển sang thang $\pm 8g$ khi giám sát các trạng thái lệch tâm nặng hơn.
+    \item \textbf{Ghi nhận giới hạn quy mô thực nghiệm:} Độ chính xác 100\% nêu trên đạt được trong điều kiện có kiểm soát gồm \textbf{một quạt duy nhất, một cấp tốc độ gió, một vị trí gắn cảm biến cố định} và cỡ mẫu lớp \texttt{SEVERE} còn khiêm tốn ($n = 6$), đồng thời khối lượng vật lệch tâm ($m$) và bán kính gắn ($r$) chưa được cân đo để dựng đường cong kiểm chứng $F = mr\omega^2$. Các yếu tố mở rộng này sẽ được thảo luận thẳng thắn ở Chương~5.
+\end{enumerate}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.98\textwidth]{image/fan_fft_spectrum.png}
+\vspace{0.6cm}
+\caption{Phổ tần số FFT bốn trạng thái quạt (đỉnh $1\times, 2\times, 3\times$) và so sánh độ tách biệt giữa $RMS_{3D}$ với đỉnh $1\times$ FFT}
+\label{fig:ch4_fan_fft}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.98\textwidth]{image/fan_eval_cv_cm.png}
+\vspace{0.6cm}
+\caption{Phân bố 35 lượt đo theo hai đặc trưng (Hiệu chuẩn vs Kiểm tra độc lập) và Ma trận nhầm lẫn Stratified 5-Fold CV}
+\label{fig:ch4_fan_eval}
+\end{figure}
+
+Hình~\ref{fig:ch4_fan_plots} minh họa bốn biểu đồ chuỗi thời gian đầu ra trực tiếp từ \texttt{fan\_monitor.py} cho bốn phiên demo độc lập. Có thể quan sát rõ ở đồ thị phía trên rằng thành phần tĩnh của trục \texttt{az} luôn nằm quanh gia tốc trọng trường $-1.0g$ (do chiều lắp cảm biến hướng lên trên bầu quạt), trong khi biên độ dao động ba trục tăng rõ rệt qua từng cấp: từ mức nhiễu tĩnh rất nhỏ ở trạng thái \texttt{OFF} (Hình~\ref{fig:ch4_fan_plots}a), lên $\sim\pm 0.5g$ ở \texttt{NORMAL} (Hình~\ref{fig:ch4_fan_plots}b), lên $\sim\pm 1.3g$ ở \texttt{SLIGHT IMBALANCE} (Hình~\ref{fig:ch4_fan_plots}c) và tiệm cận $\pm 3.80g$ (95.1\% thang $\pm 4g$, 0 mẫu cắt đỉnh) ở \texttt{SEVERE IMBALANCE} (Hình~\ref{fig:ch4_fan_plots}d). Ở đồ thị phía dưới, đường $RMS_{3D}$ đã khử thành phần tĩnh DC không bị ảnh hưởng bởi $-1.0g$ trọng lực và tách biệt qua ba ngưỡng $T_0, T_1, T_2$.
+
+\begin{figure}[H]
+\centering
+\begin{minipage}[b]{0.48\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{image/demo_off.png}
+    \par\vspace{3pt}\small (a) Trạng thái \texttt{OFF / STATIONARY}
+\end{minipage}
+\hfill
+\begin{minipage}[b]{0.48\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{image/demo_normal.png}
+    \par\vspace{3pt}\small (b) Trạng thái \texttt{NORMAL}
+\end{minipage}
+\par\vspace{8pt}
+\begin{minipage}[b]{0.48\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{image/demo_slight.png}
+    \par\vspace{3pt}\small (c) Trạng thái \texttt{SLIGHT IMBALANCE}
+\end{minipage}
+\hfill
+\begin{minipage}[b]{0.48\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{image/demo_severe.png}
+    \par\vspace{3pt}\small (d) Trạng thái \texttt{SEVERE IMBALANCE}
+\end{minipage}
+\vspace{1cm}
+\caption{Biểu đồ gia tốc 3 trục và chỉ số $RMS_{3D}$ khử DC cho bốn trạng thái quạt thực nghiệm}
+\label{fig:ch4_fan_plots}
+\end{figure}
+
+\subsection{Tổng hợp hệ thống tệp bàn giao và Ma trận sản phẩm}
+
+Khép lại toàn bộ chu trình từ cấu hình Yocto (Mục~4.1), triển khai bo mạch và gỡ lỗi driver (Mục~4.2), đánh giá A/B (Mục~4.3) đến thực nghiệm trên quạt thật (Mục~4.4), Bảng~\ref{tab:ch4_deliverables} tổng hợp ma trận sản phẩm bàn giao đầy đủ phân theo ba miền triển khai thực tế của đồ án.
+
+\begin{table}[H]
+\centering
+\caption{Ma trận tổng hợp hệ thống tệp và sản phẩm hoàn chỉnh theo ba miền triển khai}
+\label{tab:ch4_deliverables}
+\footnotesize
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}p{5.0cm} >{\raggedright\arraybackslash}p{6.6cm}@{}}
+\toprule
+\textbf{Miền / Hạng mục} & \textbf{Thành phần \& Tệp chính} & \textbf{Kết quả nghiệm thu thực tế} \\
+\midrule
+\textbf{1. Build Host \& Yocto (\texttt{yocto\_ws})} & \texttt{bblayers.conf}, \texttt{local.conf}, layer \texttt{meta-imudaq} (\texttt{linux-mainline\_\%\allowbreak.bbappend}, \texttt{mpu6050-node.dtsi}, \texttt{mpu6050.cfg}, \texttt{mpu6500-imudaq\_1.0.bb}, \texttt{imu-collector\_1.0.bb}, \texttt{imudaq-image.bb}) & Build sạch ảnh \texttt{imudaq-image*.wic.gz} (\texttt{142~MB}), \texttt{.manifest} xác nhận đủ \texttt{mpu6500-imudaq} + \texttt{imu-collector}, tái lập được bằng Git revision nhánh \texttt{scarthgap}. \\
+\midrule
+\textbf{2. Kernel Driver \& Bo mạch (\texttt{Target})} & \texttt{mpu6500\_imudaq.\{c,h,ko\}} (\texttt{/lib/modules/\allowbreak 6.6.85/updates/}), \texttt{/usr/bin/\allowbreak imu-capture}, \texttt{/home/root/\allowbreak switch\_driver.sh}, \texttt{/home/root/\allowbreak imu-bench-\allowbreak capture.py}, \texttt{/etc/network/\allowbreak interfaces}, \texttt{authorized\_keys} & Probe \texttt{WHO\_AM\_I = 0x70}, \texttt{IRQ~45} đạt \texttt{211,382} ngắt không kẹt, \texttt{overflow = 0}, chuyển nóng \texttt{unbind}/\texttt{bind} ổn định, hỗ trợ IP tĩnh \texttt{192.168.50.2} và SSH pipe. \\
+\midrule
+\textbf{3. Bộ đánh giá A/B (\texttt{imu-daq-host})} & \texttt{run\_ab\_benchmark.sh}, \texttt{qc\_analyzer.py}, 24 tệp CSV A/B, \texttt{bench\_log.txt}, \texttt{ab\_summary.md}, \texttt{stability\_10m.\{csv,log\}}, \texttt{ab\_comparison.png}, \texttt{ab\_dt\_cdf.png} & Hoàn tất 24 lượt đo đối chứng ở 100/200~Hz (\textit{Idle}/\textit{Loaded}) kèm Timestamp Jitter chuẩn hóa, ECDF và thử bền 10~phút 100\% CPU (\texttt{122,065} mẫu, \texttt{203.45~Hz}, \texttt{overflow = 0}). \\
+\midrule
+\textbf{4. Ứng dụng Quạt \& Minh chứng} & \texttt{fan\_monitor.py}, \texttt{fan\_fft\_eval.py}, \texttt{thresholds.json}, 35 tệp CSV quạt (\texttt{data/\{off,\allowbreak normal,\allowbreak slight,\allowbreak severe,\allowbreak demo\}/}), \texttt{fan\_fft\_spectrum.png}, \texttt{fan\_eval\_cv\_cm.png}, 8 ảnh \texttt{val\_*}/\texttt{demo\_*}, 5 video & Phân loại \textbf{20/20} Hold-out và \textbf{35/35} 5-Fold CV ($RMS_{3D}$ \& FFT 1$\times$); tách biệt \texttt{SLIGHT/NORMAL} tăng lên \textbf{14.8$\times$} trên phổ FFT 1$\times$; \texttt{0} mẫu cắt đỉnh ($\max|a| = 3.804g$). \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Từ hệ thống hoàn chỉnh và toàn bộ số liệu, sự cố thực nghiệm đã ghi nhận xuyên suốt Chương~4, Chương~5 sẽ tổng kết những ưu điểm kỹ thuật nổi bật, phân tích thẳng thắn các giới hạn còn tồn tại (như khóa bus I2C tại 500~Hz hay đặc tính Jitter ở chế độ \textit{Idle}) và đề xuất lộ trình nâng cấp lên Đồ án Tốt nghiệp.
