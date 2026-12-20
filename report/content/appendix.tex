@@ -1,0 +1,148 @@
+\section*{PHỤ LỤC}
+\addcontentsline{toc}{section}{Phụ lục}
+\setcounter{subsection}{0}
+\renewcommand{\thesubsection}{\Alph{subsection}}
+
+\subsection{Kho mã nguồn và cấu trúc thư mục dự án}
+
+Toàn bộ mã nguồn Yocto layer (\texttt{meta-imudaq}), trình điều khiển nhân Linux (\texttt{mpu6500\_imudaq}), kịch bản thu thập trên bo mạch, bộ công cụ đo đối chứng A/B và dữ liệu thực nghiệm rung động quạt được quản lý tập trung theo cấu trúc nội bộ dưới đây.
+
+\begin{itemize}
+    \item \textbf{Liên kết kho lưu trữ trực tuyến (GitHub):} \url{https://github.com/GiangNguyen186/imudaq-mpu6500-opi0} \textit{(chứa mã nguồn layer \texttt{meta-imudaq}, bộ đo đối chứng A/B, 59 tệp CSV, kịch bản phân tích và toàn bộ mã nguồn báo cáo; ảnh đĩa \texttt{.wic.gz} và 5 video thực nghiệm đính kèm tại mục Releases)}.
+    \item \textbf{Miền 1 --- Không gian xây dựng Yocto (\texttt{\textasciitilde/yocto\_ws/poky-scarthgap/meta-imudaq/}):}
+\end{itemize}
+
+\begin{lstlisting}[style=termstyle]
+meta-imudaq/
+|-- conf/
+|   `-- layer.conf                        # BBFILE_PRIORITY = "6", scarthgap
+|-- recipes-kernel/
+|   |-- linux/
+|   |   |-- linux-mainline_%.bbappend     # Gop mpu6050.cfg & mpu6050-node.dtsi
+|   |   `-- linux-mainline/
+|   |       |-- mpu6050.cfg               # Bat CONFIG_IIO & INV_MPU6050_I2C
+|   |       `-- mpu6050-node.dtsi         # Node mpu6500@68, PA6 (IRQ 45)
+|   `-- mpu6500-imudaq/
+|       |-- mpu6500-imudaq_1.0.bb         # inherit module (GPL-2.0-only)
+|       `-- files/
+|           |-- Makefile                  # Out-of-tree Kbuild Makefile
+|           |-- mpu6500_imudaq.h          # Ban do thanh ghi & bit (47 LOC)
+|           `-- mpu6500_imudaq.c          # Custom I2C/IIO driver (458 LOC)
+|-- recipes-apps/
+|   `-- imu-collector/
+|       |-- imu-collector_1.0.bb          # Cai dat /usr/bin/imu-capture (MIT)
+|       `-- files/imu-capture.py          # User-space IIO reader -> CSV/SSH
+`-- recipes-core/
+    `-- images/
+        `-- imudaq-image.bb               # core-image-base + driver + collector
+\end{lstlisting}
+
+\begin{itemize}
+    \item \textbf{Miền 2 --- Không gian máy trạm phân tích và dữ liệu (\texttt{\textasciitilde/imu-daq-host/}):}
+\end{itemize}
+
+\begin{lstlisting}[style=termstyle]
+imu-daq-host/
+|-- imu-capture.py                        # Ban sao luu bo thu thap tren board
+|-- analysis/
+|   |-- qc_analyzer.py                    # Phan tich A/B, Timestamp Jitter, ECDF
+|   |-- fan_monitor.py                    # Phan loai RMS_3D & ve bieu do quat
+|   |-- fan_fft_eval.py                   # FFT 1x, Clipping, Hold-out & 5-Fold CV
+|   `-- thresholds.json                   # Nguong T0, T1, T2 hieu chuan thuc nghiem
+|-- data/
+|   |-- benchmark/                        # 24 CSV A/B + custom_200hz_stability_10m.csv
+|   |-- off/                              # 6 tep CSV trang thai OFF (10s @ 200Hz)
+|   |-- normal/                           # 10 tep CSV trang thai NORMAL
+|   |-- slight/                           # 10 tep CSV trang thai SLIGHT IMBALANCE
+|   |-- severe/                           # 5 tep CSV trang thai SEVERE IMBALANCE
+|   `-- demo/                             # 4 tep CSV demo doc lap ghi cung video
+`-- results/
+    |-- benchmark/                        # run_ab_benchmark.sh, bench_log.txt,
+    |                                     # ab_summary.md, stability_10m.log
+    |-- fan_eval_summary.md               # Bao cao dinh luong FFT, Clipping, CV
+    `-- figures/                          # ab_comparison.png, ab_dt_cdf.png,
+                                          # fan_fft_spectrum.png, fan_eval_cv_cm.png,
+                                          # demo_*.png, val_*.png
+\end{lstlisting}
+
+\subsection{Bộ lệnh tái lập quy trình Build, Benchmark và Phân tích}
+
+Toàn bộ các bước từ biên dịch ảnh nhúng Yocto, nạp thẻ nhớ, chạy ma trận đối chứng A/B đến phân tích thống kê và phổ FFT đều có thể tái lập bằng chuỗi lệnh chuẩn hóa sau:
+
+\textbf{1. Biên dịch module \texttt{.ko} và ảnh \texttt{imudaq-image.wic.gz} trong container Podman:}
+\begin{lstlisting}[style=termstyle]
+# Tren may chu Fedora: vao container bang tai khoan thuong ubuntu
+podman exec -it -u ubuntu yocto-builder bash
+
+# Trong container Ubuntu 24.04: khoi tao moi truong va bien dich
+cd /workdir/poky-scarthgap
+source oe-init-build-env build-opi0
+bitbake -c clean mpu6500-imudaq && bitbake mpu6500-imudaq
+bitbake imu-collector && bitbake imudaq-image
+
+# Ghi anh nen ra the nho microSD (kiem tra dung thiet bi qua lsblk/dmesg)
+gzip -dc tmp/deploy/images/orange-pi-zero/imudaq-image-orange-pi-zero.rootfs-*.wic.gz \
+    | sudo dd of=/dev/sda bs=4M conv=fsync status=progress
+\end{lstlisting}
+
+\textbf{2. Kiểm chứng driver trên bo mạch và chạy ma trận Benchmark A/B tự động:}
+\begin{lstlisting}[style=termstyle]
+# Tren bo mach Orange Pi Zero (192.168.50.2): kiem tra nhanh phan cung & driver
+i2cdetect -y 0
+cat /sys/bus/iio/devices/iio:device0/name
+cat /sys/bus/iio/devices/iio:device0/fifo_overflow_count
+grep -E "CPU0|mpu6500" /proc/interrupts
+
+# Chuyen nong giua driver mainline va custom
+/home/root/switch_driver.sh mainline
+/home/root/switch_driver.sh custom
+
+# Tren may tram Fedora: chay 24 luot A/B va xuat bang + bieu do ECDF
+bash ~/imu-daq-host/results/benchmark/run_ab_benchmark.sh
+python3 ~/imu-daq-host/analysis/qc_analyzer.py
+\end{lstlisting}
+
+\textbf{3. Thu thập rung động quạt qua SSH pipe và chạy đánh giá FFT / 5-Fold CV:}
+\begin{lstlisting}[style=termstyle]
+# Thu 10 giay o 200 Hz truc tiep tu Orange Pi Zero ve may tram Fedora
+ssh root@192.168.50.2 "imu-capture --rate 200 --duration 10 --stdout" \
+    > ~/imu-daq-host/data/demo/demo_sample.csv
+
+# Chay kiem dinh tach tap Hold-out, Stratified 5-Fold CV, Clipping va FFT 1x
+python3 ~/imu-daq-host/analysis/fan_fft_eval.py
+
+# Ve bieu do chi tiet tung tep bang fan_monitor.py
+python3 ~/imu-daq-host/analysis/fan_monitor.py \
+    --file ~/imu-daq-host/data/demo/demo_severe.csv \
+    --save ~/imu-daq-host/results/figures/demo_severe.png
+\end{lstlisting}
+
+\subsection{Đối chiếu quy mô mã nguồn Kernel và kiểm kê thành phần đóng gói}
+
+Bảng~\ref{tab:app_loc_compare} thống kê trực tiếp số lượng tệp và số dòng mã nguồn C (\textit{LOC}) giữa trình điều khiển mainline \texttt{inv\_mpu6050} có sẵn trong cây nhân Linux \texttt{6.6.85} của bản build Yocto với trình điều khiển chuyên biệt \texttt{mpu6500\_imudaq} do nhóm hiện thực.
+
+\begin{table}[H]
+\centering
+\caption{Thống kê số tệp và dòng mã C giữa mainline \texttt{inv\_mpu6050} (Linux 6.6.85) và \texttt{mpu6500\_imudaq}}
+\label{tab:app_loc_compare}
+\footnotesize
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{4.0cm} >{\raggedright\arraybackslash}p{7.6cm} >{\raggedright\arraybackslash}p{3.4cm}@{}}
+\toprule
+\textbf{Trình điều khiển} & \textbf{Danh sách tệp nguồn (\texttt{*.c}, \texttt{*.h})} & \textbf{Tổng quy mô (LOC)} \\
+\midrule
+\textbf{Mainline Linux \texttt{6.6.85}} \newline (\texttt{drivers/iio/imu/\allowbreak inv\_mpu6050/}) &
+\texttt{inv\_mpu\_core.c} (1,806), \texttt{inv\_mpu\_iio.h} (474), \texttt{inv\_mpu\_magn.c} (365), \texttt{inv\_mpu\_i2c.c} (284), \texttt{inv\_mpu\_trigger.c} (259), \texttt{inv\_mpu\_aux.c} (204), \texttt{inv\_mpu\_acpi.c} (198), \texttt{inv\_mpu\_spi.c} (171), \texttt{inv\_mpu\_ring.c} (150), \texttt{inv\_mpu\_magn.h} (39), \texttt{inv\_mpu\_aux.h} (19) &
+\textbf{11 tệp} \newline \textbf{3,969 LOC} \\
+\midrule
+\textbf{Custom Driver} \newline (\texttt{meta-imudaq/\allowbreak mpu6500-imudaq/}) &
+\texttt{mpu6500\_imudaq.c} (458), \texttt{mpu6500\_imudaq.h} (47) &
+\textbf{2 tệp} \newline \textbf{505 LOC} \newline (\textit{nhỏ hơn 7.86 lần}; \texttt{.ko} = 11,588~byte) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Tóm tắt kiểm kê đầu ra bản build cuối (\texttt{20261211173131}):}
+\begin{itemize}
+    \item Ảnh đĩa khởi động microSD: \texttt{imudaq-image-orange-pi-zero\allowbreak.rootfs-20261211173131\allowbreak.wic.gz} (\textbf{142~MB}), bản đồ khối \texttt{.wic.bmap} (\textbf{3.2~KB}), phân vùng gốc \texttt{.ext3} (\textbf{453~MB}), hồ sơ SPDX \texttt{.spdx.tar.zst} (\textbf{1.8~MB}).
+    \item Gói dự án xác nhận trong \texttt{.manifest} (\textbf{51~KB}): \texttt{mpu6500-imudaq orange\_pi\_zero 1.0}, \texttt{kernel-module-mpu6500-imudaq\allowbreak-6.6.85 orange\_pi\_zero 1.0} và \texttt{imu-collector cortexa7t2hf\_neon 1.0}.
+\end{itemize}

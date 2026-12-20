@@ -1,0 +1,110 @@
+\section{TỔNG QUAN VÀ ĐỘNG CƠ CHỌN ĐỀ TÀI}
+
+Trong vận hành công nghiệp, rung động cơ học bất thường luôn là dấu hiệu sớm của các hư hỏng tiến triển trên động cơ quay nói chung và quạt công nghiệp nói riêng, đòi hỏi các giải pháp giám sát liên tục với chi phí triển khai hợp lý. Tuy nhiên, việc đưa cảm biến quán tính MEMS giá rẻ lên bo mạch Linux nhúng tài nguyên hạn chế lại vấp phải mâu thuẫn giữa yêu cầu ổn định nhịp lấy mẫu tốc độ cao với những hạn chế của phương pháp đọc polling ở tầng người dùng hay cấu trúc nặng nề của driver mặc định. Để làm rõ bài toán đó, phần mở đầu sau đây xuất phát từ bối cảnh ứng dụng thực tế trên động cơ quay đến quạt công nghiệp (Mục~1.1), phân tích lý do kỹ thuật cần hiện thực giải pháp riêng thay cho các lựa chọn sẵn có (Mục~1.2), chỉ ra những thách thức cốt lõi ở tầng phần cứng và nhân Linux (Mục~1.3), từ đó xác lập giá trị thực tiễn và phạm vi hiện thực của đồ án (Mục~1.4--1.5).
+
+\subsection{Bối cảnh và xu hướng}
+
+Trong sản xuất công nghiệp hiện đại, các hệ thống máy móc sử dụng động cơ quay --- như động cơ điện, máy bơm công nghiệp, máy nén khí, tua-bin và hệ thống quạt thông gió --- giữ vai trò xương sống trong hầu hết dây chuyền vận hành. Do làm việc liên tục với cường độ cao, các thiết bị quay này thường phát sinh những hư hỏng cơ khí tiến triển theo thời gian như mòn vòng bi, lỏng bu-lông chân đế, lệch trục hoặc mất cân bằng động~\cite{randall_2021,scheffer_2004}. Rung động cơ học bất thường chính là dấu hiệu vật lý xuất hiện sớm nhất trước khi sự cố nghiêm trọng xảy ra. Vì vậy, xu hướng bảo trì dự đoán (\textit{Predictive Maintenance}) và giám sát tình trạng thiết bị (\textit{Condition Monitoring}) theo cách tiếp cận phân cấp ngưỡng cảnh báo (như tư duy phân vùng mức độ rung tham chiếu định tính từ tiêu chuẩn công nghiệp \texttt{ISO~20816-3}~\cite{iso_20816}) đang thay thế dần phương pháp bảo trì định kỳ cứng nhắc hoặc sửa chữa thụ động sau hỏng hóc.
+
+Thu hẹp vào một đối tượng điển hình và phổ biến rộng rãi là \textbf{động cơ quạt công nghiệp} (quạt thông gió nhà xưởng, quạt hút bụi, quạt tháp giải nhiệt), đặc thù vận hành trong môi trường nhiều bụi bẩn và độ ẩm cao khiến bụi dễ bám không đều lên cánh quạt hoặc kết cấu kẹp bị lỏng theo thời gian. Sự mất cân bằng khối lượng dù nhỏ ở giai đoạn đầu sẽ kích thích thành phần rung ở tần số quay cơ bản ($1\times$ tốc độ trục)~\cite{scheffer_2004}; nếu không được phát hiện kịp thời sẽ gây rung lắc cộng hưởng, làm giảm tuổi thọ ổ bi, tiêu hao điện năng và có thể dẫn đến cong trục hoặc gãy cánh gây mất an toàn lao động. Nhờ sự phát triển của công nghệ vi cơ điện tử (MEMS), các cảm biến quán tính (IMU --- \textit{Inertial Measurement Unit}) như \textbf{MPU6500}~\cite{mpu6500_ps} (giao tiếp I2C tại địa chỉ \texttt{0x68}, hỗ trợ đo gia tốc 3 trục với bộ nhớ đệm FIFO 512~byte tích hợp) cho phép đo lường rung động trực tiếp tại điểm gắn thiết bị với chi phí thấp và kích thước nhỏ gọn.
+
+Ở tầng xử lý biên (\textit{edge}), các máy tính nhúng một bo mạch (SBC) sử dụng vi xử lý kiến trúc ARM như \textbf{Orange Pi Zero}~\cite{orangepi_zero,linux_sunxi} (SoC Allwinner H2+ lõi tứ ARM Cortex-A7, 512~MB RAM) chạy hệ điều hành Linux đang được ưu tiên nhờ khả năng thu thập dữ liệu tại chỗ, lưu trữ tệp và truyền thông mạng qua Ethernet/SSH. Để kiểm soát chặt chẽ thành phần phần mềm trên phần cứng có tài nguyên hạn chế, xu hướng công nghiệp sử dụng hệ thống xây dựng bản phân phối tùy biến \textbf{Yocto Project}~\cite{yocto_scarthgap,vasquez_2025} nhằm đóng gói trọn vẹn từ bootloader (U-Boot), nhân Linux, Device Tree đến driver ngoài cây nhân và ứng dụng thành một ảnh hệ điều hành duy nhất, gọn nhẹ và có khả năng tái lập cao. Đồng thời, trong nhân Linux, việc giao tiếp cảm biến được chuẩn hóa thông qua \textit{Industrial I/O (IIO) Subsystem}~\cite{linux_iio}, cung cấp bộ đệm vòng \texttt{kfifo}, gắn dấu thời gian monotonic và giao diện \texttt{sysfs} thống nhất cho tầng ứng dụng.
+
+\subsection{Lý do chọn đề tài}
+
+Để thu thập dữ liệu rung động từ cảm biến MPU6500 (địa chỉ I2C \texttt{0x68}) trên hệ điều hành Linux nhúng phục vụ bài toán giám sát quạt, hai phương án sẵn có hiện nay bộc lộ những giới hạn riêng khi áp dụng cho một nút thu thập biên chuyên biệt:
+\begin{itemize}
+    \item \textbf{Hạn chế của giải pháp đọc thăm dò ở user-space (\textit{Polling} qua \texttt{/dev/i2c-0}):} Mỗi chu kỳ lấy mẫu phải thực hiện lời gọi hệ thống \texttt{ioctl()}/\texttt{read()} từ không gian người dùng vào không gian nhân, làm tăng tần suất chuyển ngữ cảnh và phụ thuộc trực tiếp vào bộ lập lịch không thời gian thực của Linux; phương án này khó khai thác hiệu quả chân ngắt cứng \texttt{INT} và bộ đệm FIFO tích hợp trên cảm biến.
+    \item \textbf{Đặc điểm thiết kế tổng quát của driver mainline sẵn có (\texttt{inv-mpu6050-i2c}):} Driver chuẩn trong nhân Linux \texttt{6.6.85}~\cite{linux_inv_mpu6050} được thiết kế đa năng cho hàng loạt dòng chip họ InvenSense (từ MPU6050, MPU6500 đến MPU9250/ICM20608) với quy mô \textbf{11 tệp nguồn và 3,969 dòng mã C}. Do mục tiêu tổng quát hóa, driver này bắt buộc dùng lớp \textit{IIO triggered buffer} (\texttt{current\_trigger}), tự khởi tạo thêm bus I2C dồn kênh phụ (\texttt{i2c-1}) cho từ kế ngoài dù phần cứng không có, khởi tạo mặc định dải đo $\pm 2g$ cùng 7 kênh (gia tốc, con quay hồi chuyển, nhiệt độ), và đặc biệt \textbf{không xuất bộ đếm tràn FIFO ra \texttt{sysfs}} (khi gần tràn chỉ ghi cảnh báo \texttt{dev\_warn} vào nhật ký nhân \texttt{dmesg} và tự xả FIFO), khiến ứng dụng biên không có cơ chế lập trình trực tiếp để kiểm toán mất mẫu.
+\end{itemize}
+
+Cần nhấn mạnh một quan điểm khoa học khách quan ngay từ đầu: mục tiêu xây dựng custom driver trong đồ án này \textbf{không nhằm đánh bại driver mainline về mức tiêu thụ CPU thô} (vốn bị chi phối chủ yếu bởi giao dịch bus I2C 400~kHz và tần suất đánh thức ngắt), mà nhằm xây dựng một \textbf{driver IIO chuyên biệt, gọn nhẹ (white-box, chỉ 505 dòng mã C), tối ưu phần cứng ngay từ lúc khởi tạo cho đo rung 3 trục gia tốc và cung cấp khả năng quan sát trực tiếp tình trạng tràn bộ đệm (\texttt{fifo\_overflow\_count})}. Đồ án hiện thực đồng bộ trên bo mạch \textbf{Orange Pi Zero} (Allwinner H2+, 512~MB RAM, Linux mainline \texttt{6.6.85}) và cảm biến \textbf{MPU6500} (địa chỉ \texttt{0x68}, \texttt{WHO\_AM\_I = 0x70}) theo hai định hướng song song:
+\begin{enumerate}
+    \item \textbf{Thiết kế Kernel Driver chuyên biệt và đối chứng A/B khách quan:} Tự xây dựng Linux Kernel Driver (\texttt{mpu6500\_imudaq}) theo chuẩn I2C/IIO~\cite{linux_iio,corbet_ldd3}: sử dụng \texttt{devm\_iio\_kfifo\_buffer\_setup()} trực tiếp không cần lớp \texttt{iio\_trigger} hay bus phụ \texttt{i2c-1}, tắt cứng 3 trục con quay hồi chuyển (\texttt{PWR\_MGMT\_2 = 0x07}) để tối ưu 85 mẫu trong FIFO 512~byte, khóa cấu hình $\pm 4g$, chủ động dùng chế độ xung ngắt ngắn 50~$\mu$s (\texttt{INT\_PIN\_CFG = 0x10}) phù hợp chân GPIO \texttt{PA6}, bổ sung bộ đếm đọc/ghi \texttt{fifo\_overflow\_count} trên \texttt{sysfs}, đóng gói trong layer Yocto \texttt{meta-imudaq}~\cite{yocto_scarthgap}, và đối chứng A/B thẳng thắn với \texttt{inv-mpu6050-i2c} để phân tích rõ cả ưu thế lẫn đánh đổi kiến trúc (như timestamp jitter).
+    \item \textbf{Hiện thực hóa chuỗi ứng dụng giám sát rung động quạt kết hợp miền thời gian và tần số:} Xây dựng đường ống thu thập từ tiện ích \texttt{imu-capture} đến bộ phân tích máy trạm (\texttt{fan\_monitor.py} và \texttt{fan\_fft\_eval.py}) sử dụng đồng thời chỉ số trị hiệu dụng ba trục khử DC ($RMS_{3D}$) theo cửa sổ 1~giây và phân tích phổ tần số \textbf{FFT} (tách đỉnh $1\times$ tần số quay trong băng 15--25~Hz)~\cite{randall_2021,oppenheim_2009}, được đánh giá bằng quy trình tách tập hiệu chuẩn/kiểm định độc lập và kiểm định chéo \textit{Stratified 5-Fold Cross-Validation} cho bốn trạng thái vận hành của quạt (\texttt{OFF}, \texttt{NORMAL}, \texttt{SLIGHT IMBALANCE}, \texttt{SEVERE IMBALANCE}).
+\end{enumerate}
+
+\subsection{Thách thức kỹ thuật của đề tài}
+
+Việc xây dựng hệ thống hoàn chỉnh từ tầng mạch điện, kernel cho đến ứng dụng đặt ra bốn nhóm thách thức kỹ thuật chính mà đồ án cần giải quyết.
+
+\subsubsection{Hardware Bring-up và tín hiệu I2C}
+
+Thách thức đầu tiên nằm ở việc xác minh chính xác cấu hình phần cứng thực tế và đảm bảo độ tin cậy của kết nối vật lý. Đối với bo mạch Orange Pi Zero, một số tài liệu thương mại ghi nhận chip xử lý là Allwinner H3, nhưng kiểm tra trực tiếp trên bo mạch thực tế thông qua cây thiết bị (\texttt{/proc/device-tree/compatible}) cho thấy phần cứng sử dụng SoC \texttt{allwinner,sun8i-h2-plus} (\textit{Xunlong Orange Pi Zero}). Nếu chọn sai định nghĩa \texttt{MACHINE} và tệp Device Tree Blob (DTB), hệ thống sẽ không khớp cấu hình chân GPIO và bộ điều khiển ngoại vi. Tương tự, đối với cảm biến MPU6500 giao tiếp tại địa chỉ I2C \texttt{0x68}, thanh ghi \texttt{WHO\_AM\_I} (\texttt{0x75}) mang giá trị đặc trưng \texttt{0x70} và cảm biến sử dụng thêm các thanh ghi cấu hình riêng như \texttt{ACCEL\_CONFIG2} (\texttt{0x1D}), đòi hỏi driver phải kiểm tra và cấu hình chính xác theo đặc tả của MPU6500.
+
+Về mặt đấu nối, ngoài bốn đường nguồn và I2C cơ bản (VCC 3.3V tại Pin~1, GND tại Pin~6, \texttt{TWI0\_SDA} tại Pin~3 và \texttt{TWI0\_SCL} tại Pin~5), driver dựa trên ngắt cứng bắt buộc phải nối thêm dây tín hiệu \texttt{INT} từ cảm biến vào chân \texttt{PA6} (Pin~7 trên header 26 chân). Khi vận hành bus \texttt{i2c-0} (\texttt{mv64xxx\_i2c}) ở chế độ Fast Mode 400~kHz với dây nối rời gắn trên quạt đang rung, nhiễu điện từ hoặc suy hao sườn xung có thể làm treo đường truyền. Thực nghiệm cho thấy hệ thống hoạt động ổn định hoàn toàn ở tần số lấy mẫu 100~Hz và 200~Hz, nhưng khi tăng lên 500~Hz với mật độ giao dịch I2C liên tục, bus có thể rơi vào trạng thái khóa (\texttt{mv64xxx: I2C bus locked}), đặt ra bài toán cân bằng giữa tốc độ lấy mẫu, độ toàn vẹn dây dẫn và cơ chế phục hồi lỗi ở tầng driver.
+
+\subsubsection{Device Tree --- Mô tả phần cứng cho Kernel}
+
+Trong kiến trúc nhân Linux trên nền tảng ARM, nhân hệ điều hành không dò tìm cứng các ngoại vi gắn trên bus I2C hay GPIO mà dựa hoàn toàn vào mô tả phần cứng trong Device Tree. Ở giai đoạn thăm dò ban đầu, có thể cân nhắc sử dụng Device Tree Overlay (\texttt{.dtbo}) để nạp động mô tả cảm biến; tuy nhiên khi đóng gói thành bản build Yocto hoàn chỉnh và ổn định cho sản phẩm, mô tả phần cứng được tích hợp trực tiếp vào quá trình biên dịch kernel thông qua tệp \texttt{mpu6050-node.dtsi} (tên tệp kế thừa theo nhánh cấu hình kernel trong \texttt{meta-imudaq}) và \texttt{linux-mainline\_\%.bbappend}.
+
+Cấu hình này khai báo chính xác node \texttt{mpu6500@68} thuộc bộ điều khiển \texttt{\&i2c0} với tốc độ xung nhịp \texttt{400000}~Hz, địa chỉ I2C \texttt{0x68} (khi chân \texttt{AD0} được kéo xuống GND), chuỗi tương thích \texttt{compatible = "invensense,mpu6500"}, đặc biệt là ánh xạ ngắt GPIO từ bộ điều khiển \texttt{\&pio}: \texttt{interrupts = <0 6 1>} (Port A, chân số 6, kích hoạt cạnh lên \textit{rising edge}, được nhân Linux ánh xạ thành \texttt{IRQ~45}). Ngoài ra, vì cả driver mainline \texttt{inv-mpu6050-i2c} và custom driver \texttt{mpu6500\_imudaq} đều có khả năng khớp với thiết bị \texttt{0-0068} trên bus I2C, hệ thống cần cơ chế giải phóng và gán lại quyền quản lý thiết bị thông qua \texttt{unbind}/\texttt{bind} trong \texttt{sysfs} để phục vụ kiểm thử đối chứng A/B mà không cần thay đổi phần cứng.
+
+\subsubsection{Xử lý ngắt hai tầng (Two-half Interrupt Handling)}
+
+Theo quy tắc thiết kế của Linux Kernel, hàm xử lý ngắt cứng (\textit{hard IRQ / top-half}) chạy trong ngữ cảnh ngắt (\textit{interrupt context}) nên tuyệt đối không được phép thực hiện các thao tác có thể gây ngủ (\textit{sleep}). Trong khi đó, mọi giao tiếp đọc/ghi thanh ghi và đọc khối dữ liệu FIFO qua bus I2C trên Linux (như \texttt{i2c\_smbus\_read\_byte\_data} và \texttt{i2c\_smbus\_read\_i2c\_block\_data}) đều có thể đưa luồng thực thi vào trạng thái chờ bộ điều khiển hoàn tất truyền nhận.
+
+Để giải quyết xung đột này, driver áp dụng mô hình \textit{Threaded IRQ} thông qua hàm \texttt{devm\_request\_threaded\_irq()} với cờ \texttt{IRQF\_TRIGGER\_RISING | IRQF\_ONESHOT}, giao toàn bộ tác vụ đọc dữ liệu I2C cho hàm \texttt{mpu6500\_irq\_thread()} chạy trong ngữ cảnh tiến trình nhân và được bảo vệ đồng bộ bằng \texttt{mutex}. Một thách thức thực tế khác phát sinh trong quá trình vận hành là cấu hình chế độ chân ngắt: khi dùng chế độ chốt mức (\textit{latch mode}), nếu có sự kiện xảy ra trước khi buffer sẵn sàng hoặc đọc xóa chưa kịp thời, chân \texttt{INT} có thể bị kẹt ở mức HIGH khiến cạnh lên tiếp theo không bao giờ xuất hiện. Do đó, driver phải chuyển sang cấu hình xung 50~$\mu$s kết hợp cờ xóa ngắt khi đọc (\texttt{INT\_PIN\_CFG = 0x10}, \texttt{MPU6500\_BIT\_INT\_ANYRD\_2CLR}), đồng thời đọc xả thanh ghi \texttt{INT\_STATUS} khi khởi tạo và bật buffer. Khi nhiều mẫu tích lũy trong FIFO (giới hạn 512~byte), hàm xử lý đọc theo lô thành từng khối tối đa \texttt{I2C\_SMBUS\_BLOCK\_MAX} (32~byte) và thực hiện nội suy ngược dấu thời gian monotonic cho từng mẫu trước khi đẩy vào \texttt{iio\_kfifo\_buffer}.
+
+\subsubsection{Debug ở tầng Kernel}
+
+Khác với lập trình ứng dụng user-space có thể dễ dàng đặt breakpoint hoặc dùng công cụ gỡ lỗi tương tác, lỗi trong kernel module có thể gây treo ngắt, khóa bus I2C, rò rỉ bộ nhớ hoặc làm sập toàn bộ hệ thống (\textit{kernel panic}). Hơn nữa, quá trình phát triển được thực hiện theo mô hình biên dịch chéo (\textit{cross-compilation}) trong container Podman chạy Ubuntu~24.04 trên máy chủ Fedora để tạo mã máy ARMv7 cho Orange Pi Zero, làm tăng độ phức tạp trong vòng lặp sửa lỗi --- biên dịch --- nạp thử.
+
+Để kiểm soát rủi ro và cô lập lỗi nhanh chóng, quá trình phát triển đòi hỏi sự phối hợp đồng bộ nhiều công cụ chẩn đoán: sử dụng kết nối \textit{Serial Console (UART)} qua cổng \texttt{J3} để theo dõi nhật ký khởi động và cứu hộ khi kết nối mạng SSH bị gián đoạn; phân tích thông điệp nhân qua \texttt{dmesg}; kiểm tra trực tiếp thiết bị và thanh ghi trên bus bằng \texttt{i2cdetect} và \texttt{i2cget}; theo dõi số lần kích hoạt ngắt cứng tại \texttt{/proc/interrupts}; và kiểm tra trạng thái tràn bộ đệm thông qua thuộc tính tùy biến \texttt{fifo\_overflow\_count} xuất ra \texttt{sysfs}.
+
+\subsection{Giá trị thực tiễn của sản phẩm}
+
+Kết quả của đồ án mang lại giá trị sử dụng rõ ràng trên cả hai phương diện kỹ thuật hệ thống và ứng dụng thực tế:
+\begin{itemize}
+    \item \textbf{Chuỗi thu thập dữ liệu hoàn chỉnh, chuẩn hóa:} Sản phẩm tạo ra một bản phân phối Embedded Linux tối giản (\texttt{imudaq-image}) tự động tích hợp kernel driver \texttt{mpu6500\_imudaq} và tiện ích thu thập dòng lệnh \texttt{imu-collector} (cài đặt thành \texttt{/usr/bin/imu-capture} từ mã nguồn \texttt{imu-capture.py}). Dữ liệu gia tốc ba trục được chuẩn hóa qua Linux IIO subsystem và xuất ra định dạng CSV (\texttt{t\_ns,ax\_g,ay\_g,az\_g}) phục vụ phân tích hoặc truyền trực tiếp qua đường ống SSH về máy trạm.
+    \item \textbf{Khả năng tái lập và mở rộng nhờ Yocto:} Thay vì chỉnh sửa thủ công trực tiếp trên thẻ nhớ, toàn bộ cấu hình kernel, Device Tree, driver và gói công cụ được tổ chức gọn trong layer \texttt{meta-imudaq} trên nền tảng Yocto Scarthgap. Bất kỳ kỹ sư nào cũng có thể tái tạo chính xác hệ điều hành đích hoặc mở rộng sang các bài toán cảm biến công nghiệp khác.
+    \item \textbf{Ứng dụng giám sát rung động quạt chi phí thấp:} Chương trình \texttt{fan\_monitor.py} trên máy tính trạm chứng minh khả năng chuyển hóa dữ liệu thô từ cảm biến MEMS thành thông tin chẩn đoán trực quan cho thiết bị quay. Bằng cách tính chỉ số $RMS_{3D}$ theo cửa sổ trượt 1~giây sau khi khử thành phần tĩnh (loại bỏ ảnh hưởng của trọng lực $1g$ và góc nghiêng lắp đặt), hệ thống hiệu chuẩn ba ngưỡng quyết định $T_0, T_1, T_2$ (lưu tại \texttt{thresholds.json}) để phân loại chính xác bốn trạng thái quạt (OFF/Stationary, Normal, Slight Imbalance, Severe Imbalance) và hiển thị biểu đồ phục vụ kiểm tra trực quan.
+\end{itemize}
+
+\subsection{Phạm vi đề tài}
+
+Nhằm đảm bảo chiều sâu kỹ thuật, tính khả thi trong khung thời gian thực hiện và tính trung thực khoa học của kết quả đo kiểm, đồ án xác định rõ ranh giới các hạng mục nằm trong phạm vi và ngoài phạm vi thực hiện.
+
+\textbf{Các nội dung nằm trong phạm vi thực hiện:}
+\begin{itemize}
+    \item Thiết kế và hiện thực custom kernel driver \texttt{mpu6500\_imudaq} hỗ trợ cảm biến MPU6500 tại địa chỉ \texttt{0x68} qua bus I2C-0 (400~kHz), sử dụng Threaded IRQ~\cite{linux_irq} trên chân \texttt{PA6}, đọc FIFO theo lô, theo dõi bộ đếm tràn FIFO (\texttt{fifo\_overflow\_count}), cung cấp dữ liệu gia tốc 3 trục X/Y/Z (dải đo $\pm 4g$, quy đổi scale $1197101\times 10^{-9}~\text{m/s}^2/\text{LSB}$) qua IIO \texttt{kfifo} buffer kèm dấu thời gian monotonic. Driver hỗ trợ cấu hình các mức tần số lấy mẫu 100~Hz, 200~Hz và 500~Hz (trong đó các thử nghiệm ứng dụng và đánh giá đối chứng tập trung ở mức ổn định 100~Hz và 200~Hz, đồng thời phân tích trung thực hiện tượng khóa bus I2C ở 500~Hz trên phần cứng nối dây thực tế).
+    \item Xây dựng layer \texttt{meta-imudaq} trên Yocto Project 5.0 LTS (Scarthgap)~\cite{yocto_scarthgap} kết hợp \texttt{poky}, \texttt{meta-sunxi}~\cite{meta_sunxi}, \texttt{meta-arm} và \texttt{meta-openembedded} để đóng gói hoàn chỉnh gói driver \texttt{mpu6500-imudaq} và ứng dụng \texttt{imu-collector} vào image \texttt{imudaq-image} dạng console-only chạy trên Orange Pi Zero (Linux mainline \texttt{6.6.85}, bootloader U-Boot của \texttt{meta-sunxi}).
+    \item Hiện thực chương trình thu thập dữ liệu CLI ở user-space xuất CSV và thực hiện quy trình đối chứng A/B giữa \texttt{mpu6500\_imudaq} và driver mainline \texttt{inv-mpu6050-i2c} thông qua \texttt{unbind}/\texttt{bind} dưới cả hai trạng thái không tải (\textit{Idle}) và chịu tải nền $\sim 50\%$ CPU (\textit{Loaded}), kèm thử nghiệm độ bền 10~phút và phân tích thống kê timestamp jitter theo chu kỳ thực đo.
+    \item Hiện thực bộ chương trình phân tích rung động quạt trên máy trạm bằng Python (\texttt{fan\_monitor.py}, \texttt{fan\_fft\_eval.py}) kết hợp chỉ số miền thời gian $RMS_{3D}$ khử DC và phân tích phổ tần số \textbf{FFT} (đỉnh $1\times$ tần số quay trong băng 15--25~Hz)~\cite{randall_2021,oppenheim_2009}, đánh giá tách tập hiệu chuẩn/kiểm tra độc lập và kiểm định chéo \textit{Stratified 5-Fold CV} cho bốn trạng thái vận hành.
+\end{itemize}
+
+\textbf{Các nội dung giới hạn ngoài phạm vi (không thực hiện ở giai đoạn này):}
+\begin{itemize}
+    \item Không hỗ trợ đa cảm biến hoặc đa dòng SoC khác ngoài bộ phần cứng mục tiêu Orange Pi Zero (Allwinner H2+) và MPU6500 (\texttt{0x68}); tắt các kênh con quay hồi chuyển (Gyroscope) và cảm biến nhiệt độ trên MPU6500 để tối ưu dung lượng FIFO cho bài toán đo rung động gia tốc.
+    \item Không triển khai giao diện đồ họa (X11/Desktop), dịch vụ chạy nền 24/7 (daemon) hay Web Dashboard trên bo mạch nhúng; không tự viết mới bootloader hay nhân Linux ngoài phạm vi cấu hình và tích hợp BSP \texttt{meta-sunxi}.
+    \item Không áp dụng các mô hình học máy (Machine Learning) sâu, không đo thực nghiệm trên nhiều chủng loại quạt/nhiều cấp tốc độ gió hay hiệu chuẩn lực ly tâm theo khối lượng đo trực tiếp; các tiêu chuẩn công nghiệp như \texttt{ISO~20816-3}~\cite{iso_20816} chỉ được tham chiếu định tính về bối cảnh phân cấp cảnh báo rung động.
+\end{itemize}
+
+Bảng~\ref{tab:ch1_scope_summary} tóm tắt các thông số kỹ thuật cốt lõi đã được thống nhất cho toàn bộ quá trình thiết kế, tích hợp và đánh giá hệ thống.
+
+\begin{table}[H]
+\centering
+\caption{Tổng hợp thông số kỹ thuật và phạm vi thực hiện của đề tài}
+\label{tab:ch1_scope_summary}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{3.8cm} >{\raggedright\arraybackslash}p{11.4cm}@{}}
+\toprule
+\textbf{Thành phần} & \textbf{Thông số và giới hạn hiện thực} \\
+\midrule
+\textbf{Bo mạch mục tiêu} & Orange Pi Zero tiêu chuẩn (SoC Allwinner H2+, ARMv7 Cortex-A7, 512~MB RAM) \\
+\midrule
+\textbf{Cảm biến IMU} & MPU6500 (\texttt{WHO\_AM\_I = 0x70}), chỉ bật 3 trục gia tốc kế X/Y/Z, dải đo $\pm 4g$ \\
+\midrule
+\textbf{Giao tiếp \& Ngắt} & Bus \texttt{i2c-0} (\texttt{mv64xxx\_i2c}) tốc độ 400~kHz, địa chỉ \texttt{0x68}; ngắt cứng tại \texttt{PA6} (Pin~7, \texttt{IRQ~45}) dạng xung 50~$\mu$s \\
+\midrule
+\textbf{Tần số lấy mẫu} & Driver hỗ trợ 100, 200, 500~Hz (vận hành ổn định thực tế ở 100 và 200~Hz) \\
+\midrule
+\textbf{Kiến trúc Driver} & Custom I2C/IIO driver (\texttt{mpu6500\_imudaq}, 505 LOC): Threaded IRQ, FIFO batching (512~byte = 85 mẫu), \texttt{kfifo} buffer không trigger, bộ đếm \texttt{fifo\_overflow\_count} RW trên \texttt{sysfs} \\
+\midrule
+\textbf{Hệ điều hành nhúng} & Yocto Project 5.0 LTS (Scarthgap), image console-only \texttt{imudaq-image} qua layer \texttt{meta-imudaq} (tích hợp \texttt{mpu6500-imudaq} và \texttt{imu-collector}), Linux kernel \texttt{6.6.85} \\
+\midrule
+\textbf{Đánh giá \& Thu thập} & Đối chứng A/B giữa \texttt{mpu6500\_imudaq} và \texttt{inv-mpu6050-i2c} (chuẩn hóa Timestamp Jitter theo $\overline{\Delta t}$, ECDF); CLI collector (\texttt{imu-capture}) xuất CSV (\texttt{t\_ns,ax\_g,ay\_g,az\_g}) \\
+\midrule
+\textbf{Ứng dụng minh họa} & Giám sát rung động quạt 4 trạng thái (OFF, Normal, Slight, Severe) trên máy trạm bằng $RMS_{3D}$ khử DC theo cửa sổ 1~giây kết hợp phân tích phổ FFT (đỉnh $1\times$ trong 15--25~Hz), kiểm định Hold-out và 5-Fold CV \\
+\bottomrule
+\end{tabular}
+\end{table}

@@ -1,0 +1,512 @@
+\documentclass[a4paper]{article}
+\ProvidesPackage{bkthesis}
+\usepackage{vntex}
+\usepackage{a4wide,amssymb,epsfig,latexsym,array,hhline,fancyhdr}
+\usepackage[normalem]{ulem}
+%\usepackage{soul}
+\usepackage{setspace}
+\usepackage[makeroom]{cancel}
+\usepackage{amsmath}
+\usepackage{amsthm}
+\usepackage{multicol,longtable,amscd}
+\usepackage{diagbox}%Make diagonal lines in tables
+\usepackage{booktabs}
+\usepackage{alltt}
+\usepackage[framemethod=tikz]{mdframed}% For highlighting paragraph backgrounds
+\usepackage{caption,subcaption}
+\usepackage{enumitem}
+\usepackage{lastpage}
+\usepackage[lined,boxed,commentsnumbered]{algorithm2e}
+\usepackage{enumerate}
+\usepackage{color}
+\usepackage{graphicx}							% Standard graphics package
+\usepackage{array}
+\usepackage{tabularx, caption}
+\usepackage{multirow}
+\usepackage{multicol}
+\usepackage{rotating}
+\usepackage{graphics}
+\usepackage{geometry}
+\usepackage{setspace}
+\usepackage{epsfig}
+\usepackage{tikz}
+\usepackage{float}
+
+\usepackage{lscape} % hoặc pdflscape nếu dùng pdf output
+\usetikzlibrary{arrows,snakes,backgrounds}
+\usepackage[unicode]{hyperref}
+\hypersetup{urlcolor=blue,linkcolor=black,citecolor=black,colorlinks=true} 
+%\usepackage{pstcol} 								% PSTricks with the standard color package
+\usepackage[utf8]{inputenc}        % Hỗ trợ Unicode
+\usepackage[T5]{fontenc}           % Font tiếng Việt
+\usepackage[vietnamese]{babel}     % Ngôn ngữ tiếng Việt
+\usepackage{listings}
+\usepackage{xcolor}
+
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usetikzlibrary{calc,arrows.meta,positioning,shapes.geometric,fit}
+\definecolor{codegreen}{rgb}{0,0.6,0}
+\definecolor{codegray}{rgb}{0.5,0.5,0.5}
+\definecolor{codepurple}{rgb}{0.58,0,0.82}
+\definecolor{backcolour}{rgb}{0.95,0.95,0.92}
+
+\lstdefinestyle{mystyle}{
+    backgroundcolor=\color{backcolour},   
+    commentstyle=\color{codegreen},
+    keywordstyle=\color{magenta},
+    numberstyle=\tiny\color{codegray},
+    stringstyle=\color{codepurple},
+    basicstyle=\ttfamily\fontsize{10.5pt}{15pt}\selectfont,  % Cỡ chữ vừa phải
+    breakatwhitespace=false,         
+    breaklines=true,                 
+    captionpos=b,                    
+    keepspaces=true,                                    
+    numbersep=5pt,       
+    firstnumber=1,
+    showspaces=false,                
+    showstringspaces=false,
+    showtabs=false,                  
+    tabsize=2,
+    frame=none
+}
+\lstset{style=mystyle}
+\lstdefinestyle{termstyle}{
+    backgroundcolor=\color{backcolour},
+    basicstyle=\ttfamily\scriptsize,
+    breaklines=true,
+    breakatwhitespace=false,
+    keepspaces=true,
+    showspaces=false,
+    showstringspaces=false,
+    showtabs=false,
+    columns=flexible,
+    frame=none
+}
+\lstdefinestyle{cstyle}{
+    language=C,
+    backgroundcolor=\color{backcolour},
+    commentstyle=\color{codegreen},
+    keywordstyle=\color{blue!75!black}\bfseries,
+    numberstyle=\tiny\color{codegray},
+    stringstyle=\color{codepurple},
+    basicstyle=\ttfamily\scriptsize,
+    breaklines=true,
+    breakatwhitespace=false,
+    keepspaces=true,
+    numbers=left,
+    numbersep=6pt,
+    showspaces=false,
+    showstringspaces=false,
+    showtabs=false,
+    tabsize=4,
+    columns=flexible,
+    frame=single,
+    rulecolor=\color{black!25}
+}
+%
+
+
+\setlength{\parindent}{1.5em} % <-- thụt đầu dòng
+\setlength{\parskip}{0pt}     % <-- không thêm khoảng trắng giữa các đoạn
+
+
+
+
+
+
+\usepackage[normalem]{ulem}
+
+\newtheorem{theorem}{{\bf Định lý}}
+\newtheorem{property}{{\bf Tính chất}}
+\newtheorem{proposition}{{\bf Mệnh đề}}
+\newtheorem{corollary}[proposition]{{\bf Hệ quả}}
+\newtheorem{lemma}[proposition]{{\bf Bổ đề}}
+\theoremstyle{definition}
+\newtheorem{exer}{Bài toán}
+
+\def\thesislayout{	% A4: 210 × 297
+	\geometry{
+		a4paper,
+		includeheadfoot,
+		left=30mm,
+		right=20mm,
+		top=16mm,
+		bottom=20mm,
+		headheight=30pt,
+		headsep=12pt,
+		footskip=24pt,
+	}
+}
+\thesislayout
+
+%\usepackage{fancyhdr}
+\setlength{\headheight}{30pt}
+\pagestyle{fancy}
+\fancyhead{} % clear all header fields
+\fancyhead[L]{
+ \begin{tabular}{rl}
+    \begin{picture}(25,15)(0,0)
+    \put(0,-8){\includegraphics[width=8mm, height=8mm]{image/hcmut.png}}
+    %\put(0,-8){\epsfig{width=10mm,figure=hcmut.eps}}
+   \end{picture}&
+	%\includegraphics[width=8mm, height=8mm]{hcmut.png} & %
+	\begin{tabular}{l}
+		{\fontsize{10}{12}\selectfont\textbf{\ttfamily Ho Chi Minh City University of Technology (HCMUT)}}\\
+		{\fontsize{10}{12}\selectfont\textbf{\ttfamily FACULTY OF COMPUTER SCIENCE AND ENGINEERING}}
+	\end{tabular} 	
+ \end{tabular}
+}
+\fancyhead[R]{
+	\begin{tabular}{l}
+		\tiny \bf \\
+		\tiny \bf 
+	\end{tabular}  }
+\fancyfoot{} % clear all footer fields
+\fancyfoot[L]{\scriptsize \ttfamily COMPUTER ENGINEERING PROJECT (CO4041) \\Academic Year 2026 - 2027 }
+
+\fancyfoot[R]{\scriptsize \ttfamily Trang {\thepage}/\pageref{LastPage}}
+\renewcommand{\headrulewidth}{0.3pt}
+\renewcommand{\footrulewidth}{0.3pt}
+
+
+%%%
+\setcounter{secnumdepth}{4}
+\setcounter{tocdepth}{3}
+\makeatletter
+\newcounter {subsubsubsection}[subsubsection]
+\renewcommand\thesubsubsubsection{\thesubsubsection .\@alph\c@subsubsubsection}
+\newcommand\subsubsubsection{\@startsection{subsubsubsection}{4}{\z@}%
+                                     {-3.25ex\@plus -1ex \@minus -.2ex}%
+                                     {1.5ex \@plus .2ex}%
+                                     {\normalfont\normalsize\bfseries}}
+\newcommand*\l@subsubsubsection{\@dottedtocline{3}{10.0em}{4.1em}}
+\newcommand*{\subsubsubsectionmark}[1]{}
+\makeatother
+
+\usepackage{titlesec}
+\titleformat{\section}[block]
+  {\normalfont\Large\bfseries\centering}
+  {CHƯƠNG \thesection:\ }
+  {0pt}
+  {}
+\titleformat{name=\section,numberless}[block]
+  {\normalfont\Large\bfseries\centering}
+  {}
+  {0pt}
+  {}
+\titlespacing*{\section}{0pt}{6pt}{14pt}
+% \everymath{\color{blue}}
+%make in-line maths symbols blue to read/check easily
+
+
+\usepackage{etoolbox}
+\AtBeginEnvironment{table}{\renewcommand{\arraystretch}{1.28}}
+
+\sloppy
+\emergencystretch=3em
+\captionsetup[figure]{labelfont={small,bf},textfont={small,it},belowskip=-1pt,aboveskip=-9pt}
+%space remove between caption, figure, and text
+\captionsetup[table]{labelfont={small,bf},textfont={small,it},belowskip=-1pt,aboveskip=7pt}
+%space remove between caption, table, and text
+
+%\floatplacement{figure}{H}%forced here float placement automatically for figures
+%\floatplacement{table}{H}%forced here float placement automatically for table
+%the following settings (11 lines) are to remove white space before or after the figures and tables
+%\setcounter{topnumber}{2}
+%\setcounter{bottomnumber}{2}
+%\setcounter{totalnumber}{4}
+%\renewcommand{\topfraction}{0.85}
+%\renewcommand{\bottomfraction}{0.85}
+%\renewcommand{\textfraction}{0.15}
+%\renewcommand{\floatpagefraction}{0.8}
+%\renewcommand{\textfraction}{0.1}
+\setlength{\floatsep}{5pt plus 2pt minus 2pt}
+\setlength{\textfloatsep}{5pt plus 2pt minus 2pt}
+\setlength{\intextsep}{10pt plus 2pt minus 2pt}
+
+\thesislayout
+
+\begin{document}
+\onehalfspacing
+\begin{titlepage}
+\begin{center}
+\textbf{VIETNAM NATIONAL UNIVERSITY - HO CHI MINH CITY \\
+HO CHI MINH CITY UNIVERSITY OF TECHNOLOGY \\
+FACULTY OF COMPUTER SCIENCE AND ENGINEERING }
+
+\end{center}
+
+\vspace{0.3cm}
+
+\begin{figure}[h!]
+\begin{center}
+\includegraphics[width=5cm]{image/hcmut.png}
+\end{center}
+\end{figure}
+
+
+\begin{center}
+    \bfseries\Large
+    COMPUTER ENGINEERING PROJECT (CO4041)
+    \rule{1.0\textwidth}{0.6pt} % gạch ngang mảnh
+    
+    \textbf{\Large GROUP PROJECT} \\ 
+    \vspace{0.1cm}
+    \textbf{\Large THIẾT KẾ VÀ HIỆN THỰC DRIVER LINUX TÙY BIẾN CHO CẢM BIẾN MPU6500 TRÊN ORANGE PI ZERO, TÍCH HỢP HỆ ĐIỀU HÀNH YOCTO VÀ ỨNG DỤNG GIÁM SÁT RUNG ĐỘNG}
+    \rule{1.0\textwidth}{0.6pt}
+\end{center}
+\vspace{0.5cm}
+
+
+\begin{center}
+    {\fontsize{15}{12}\selectfont\bfseries % 13pt size, 15pt line spacing
+    Class: L01 -- Group B -- Semester HK261 \\
+    Submission Date: 21/12/2026 \par}
+    \vspace{0.5cm}
+    {\fontsize{14}{12}\selectfont\bfseries
+    Instructor: TS. Phan Trần Minh Khuê}
+\end{center}
+
+% DANH SÁCH NHÓM
+% TODO: điền tên và MSSV của các thành viên trong nhóm vào bảng bên dưới
+\begin{center}
+{\fontsize{13}{14}\selectfont % Cỡ chữ 12pt, khoảng cách dòng 14pt
+\begin{tabular}{|>{\centering\arraybackslash}p{7cm}|>{\centering\arraybackslash}p{4cm}|}
+\hline
+\textbf{Student Name} & \textbf{Student ID} \\
+\hline
+
+Võ Đặng Thanh Bình & 2310316\\
+
+\hline
+
+Phạm Minh Đức & 2310797\\
+
+\hline
+
+Nguyễn Thanh Giang & 2310828\\
+
+\hline
+
+
+
+\hline
+
+
+
+\end{tabular}
+}
+\end{center}
+
+\vspace{0.25cm}
+\begin{center}
+{\footnotesize \hspace{1cm} \large Ho Chi Minh City, December 2026}
+\end{center}
+\end{titlepage}
+
+% Thiết lập cỡ chữ chuẩn 13pt cho toàn bộ phần nội dung sau trang bìa
+\makeatletter
+\renewcommand\normalsize{%
+   \@setfontsize\normalsize{13}{15.5}%
+   \abovedisplayskip 13\p@ \@plus3\p@ \@minus7\p@
+   \abovedisplayshortskip \z@ \@plus3\p@
+   \belowdisplayshortskip 7.5\p@ \@plus3.5\p@ \@minus4\p@
+   \belowdisplayskip \abovedisplayskip
+   \let\@listi\@listI}
+\renewcommand\small{\@setfontsize\small{11.5}{14}}
+\renewcommand\footnotesize{\@setfontsize\footnotesize{10.5}{12.5}}
+\renewcommand\scriptsize{\@setfontsize\scriptsize{9}{11}}
+\renewcommand\tiny{\@setfontsize\tiny{7.5}{9}}
+\renewcommand\large{\@setfontsize\large{14.4}{18}}
+\renewcommand\Large{\@setfontsize\Large{17.28}{22}}
+\renewcommand\LARGE{\@setfontsize\LARGE{20.74}{25}}
+\renewcommand\huge{\@setfontsize\huge{24.88}{30}}
+\renewcommand\Huge{\@setfontsize\Huge{24.88}{30}}
+\makeatother
+\normalsize
+
+\newpage
+\section*{PHÂN CÔNG NHIỆM VỤ THÀNH VIÊN}
+\addcontentsline{toc}{section}{Phân công nhiệm vụ thành viên}
+
+\begin{table}[H]
+\centering
+\caption{Bảng phân công nhiệm vụ các thành viên thực hiện đồ án}
+\label{tab:task_assignment}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}c >{\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}p{3.0cm} >{\raggedright\arraybackslash}p{7.8cm}@{}}
+\toprule
+\textbf{STT} & \textbf{Họ và tên (MSSV)} & \textbf{Vai trò chính} & \textbf{Nhiệm vụ cụ thể và sản phẩm phụ trách} \\
+\midrule
+1 & \textbf{Nguyễn Thanh Giang} \newline (\texttt{2310828}) & Phần cứng, Bo mạch \& Thực nghiệm Quạt &
+-- Phân tích sơ đồ nguyên lý Orange Pi Zero (H2+, nguồn, GPIO, UART \texttt{J3}) và đặc tả phần cứng MPU6500 (\texttt{0x68}). \newline
+-- Đấu nối 5 dây (\texttt{i2c-0}, 3.3~V, \texttt{PA6}/\texttt{IRQ~45}), gỡ lỗi phần cứng (UART, đấu nhầm \texttt{AD0}/\texttt{INT}, giới hạn I2C 500~Hz). \newline
+-- Gá đặt mô hình quạt, tạo 4 trạng thái (\texttt{OFF}, \texttt{NORMAL}, \texttt{SLIGHT}, \texttt{SEVERE}), thu 35 tệp CSV, quay 5 video và hiệu chuẩn \texttt{thresholds.json}. \newline
+-- Viết phần cứng Chương~2 và thực nghiệm (Mục~4.2, 4.4). \\
+\midrule
+2 & \textbf{Phạm Minh Đức} \newline (\texttt{2310797}) & Embedded Linux (Yocto), Kernel Driver \& Benchmark &
+-- Thiết lập Yocto 5.0 LTS (\texttt{scarthgap}), layer \texttt{meta-imudaq}, Device Tree \texttt{mpu6050-node.dtsi} và đóng gói ảnh \texttt{imudaq-image} (\texttt{.wic.gz}). \newline
+-- Hiện thực và sửa lỗi custom driver \texttt{mpu6500\_imudaq} (IIO, Threaded IRQ, FIFO, xung 50~$\mu$s \texttt{0x10}, \texttt{fifo\_overflow\_count}) cùng \texttt{imu-capture.py}. \newline
+-- Xây dựng bộ đo A/B (\texttt{switch\_driver.sh}, \texttt{imu-bench-capture.py}, \texttt{run\_ab\_benchmark.sh}, \texttt{qc\_analyzer.py}), chạy 24 lượt + thử bền 10~phút, và viết \texttt{fan\_monitor.py}, \texttt{fan\_fft\_eval.py}. \newline
+-- Viết kiến trúc, quy trình build/benchmark, phân tích mã nguồn và đánh giá (Chương~3, Mục~4.1, 4.3, Chương~5). \\
+\midrule
+3 & \textbf{Võ Đặng Thanh Bình} \newline (\texttt{2310316}) & Hỗ trợ Tài liệu, Dữ liệu \& Tổng hợp Báo cáo &
+-- Khảo sát bối cảnh thiết bị quay/quạt công nghiệp, lý thuyết phân tích rung động (FFT, tham chiếu định tính \texttt{ISO 20816-3}). \newline
+-- Kiểm tra định dạng CSV, đối chiếu biểu đồ từ \texttt{fan\_monitor.py} và rà soát tính nhất quán số liệu bảng biểu. \newline
+-- Viết mở đầu, kết luận, tài liệu tham khảo và hoàn thiện trình bày LaTeX (Chương~1, Chương~6, Phụ lục). \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\newpage
+
+\renewcommand{\contentsname}{MỤC LỤC}
+\renewcommand{\listfigurename}{DANH MỤC HÌNH VẼ}
+\renewcommand{\listtablename}{DANH MỤC BẢNG BIỂU}
+\tableofcontents
+
+\newpage
+\phantomsection
+\addcontentsline{toc}{section}{Danh mục hình vẽ}
+\listoffigures
+
+\newpage
+\phantomsection
+\addcontentsline{toc}{section}{Danh mục bảng biểu}
+\listoftables
+
+\newpage
+\section*{DANH MỤC CÁC TỪ VIẾT TẮT}
+\addcontentsline{toc}{section}{Danh mục các từ viết tắt}
+
+\begin{table}[H]
+\centering
+\footnotesize
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{3.2cm} >{\raggedright\arraybackslash}p{5.8cm} >{\raggedright\arraybackslash}p{6.0cm}@{}}
+\toprule
+\textbf{Từ viết tắt} & \textbf{Thuật ngữ tiếng Anh} & \textbf{Diễn giải tiếng Việt} \\
+\midrule
+\textbf{ADC} & Analog-to-Digital Converter & Bộ chuyển đổi tương tự sang số \\
+\midrule
+\textbf{BSP} & Board Support Package & Gói phần mềm hỗ trợ bo mạch \\
+\midrule
+\textbf{CLI} & Command-Line Interface & Giao diện dòng lệnh \\
+\midrule
+\textbf{CSV} & Comma-Separated Values & Định dạng tệp văn bản phân tách dấu phẩy \\
+\midrule
+\textbf{CV} & Cross-Validation & Kiểm định chéo \\
+\midrule
+\textbf{DAQ} & Data Acquisition & Hệ thống thu thập dữ liệu \\
+\midrule
+\textbf{DC / AC} & Direct / Alternating Component & Thành phần tĩnh (một chiều) / thành phần dao động \\
+\midrule
+\textbf{DLPF} & Digital Low-Pass Filter & Bộ lọc thông thấp kỹ thuật số \\
+\midrule
+\textbf{DT / DTB / DTS} & Device Tree / Blob / Source & Cây thiết bị / bản nhị phân / mã nguồn mô tả phần cứng \\
+\midrule
+\textbf{ECDF} & Empirical Cumulative Distribution Function & Hàm phân phối tích lũy thực nghiệm \\
+\midrule
+\textbf{FFT / PSD} & Fast Fourier Transform / Power Spectral Density & Biến đổi Fourier nhanh / mật độ phổ công suất \\
+\midrule
+\textbf{FIFO} & First-In, First-Out & Bộ đệm vào trước -- ra trước \\
+\midrule
+\textbf{GPIO} & General-Purpose Input/Output & Chân vào/ra đa dụng \\
+\midrule
+\textbf{I2C / SMBus} & Inter-Integrated Circuit / System Management Bus & Chuẩn bus truyền thông nối tiếp hai dây \\
+\midrule
+\textbf{IIO} & Industrial I/O Subsystem & Hệ thống con vào/ra công nghiệp trong nhân Linux \\
+\midrule
+\textbf{IMU} & Inertial Measurement Unit & Cảm biến quán tính \\
+\midrule
+\textbf{IRQ} & Interrupt Request & Yêu cầu ngắt phần cứng \\
+\midrule
+\textbf{LOC} & Lines of Code & Số dòng mã nguồn \\
+\midrule
+\textbf{MEMS} & Micro-Electro-Mechanical Systems & Hệ thống vi cơ điện tử \\
+\midrule
+\textbf{RMS} & Root Mean Square & Giá trị hiệu dụng (căn bậc hai trung bình bình phương) \\
+\midrule
+\textbf{RPM} & Revolutions Per Minute & Số vòng quay mỗi phút \\
+\midrule
+\textbf{SBC / SoC} & Single-Board Computer / System-on-Chip & Máy tính một bo mạch / Hệ thống trên vi mạch \\
+\midrule
+\textbf{SSH / UART} & Secure Shell / Universal Asynchronous Receiver-Transmitter & Giao thức dòng lệnh bảo mật / Cổng truyền nối tiếp bất đồng bộ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\newpage
+\input{content/ch1}
+\clearpage
+\input{content/ch2}
+\clearpage
+\input{content/ch3}
+\clearpage
+\input{content/ch4}
+\clearpage
+\input{content/ch5}
+\clearpage
+\input{content/ch6}
+
+\newpage
+\phantomsection
+\renewcommand{\refname}{TÀI LIỆU THAM KHẢO}
+\addcontentsline{toc}{section}{Tài liệu tham khảo}
+\begin{thebibliography}{99}
+
+\bibitem{mpu6500_ps}
+InvenSense Inc. (TDK), \textit{MPU-6500 Six-Axis (Gyro + Accelerometer) MEMS MotionTracking\texttrademark{} Device --- Product Specification (PS-MPU-6500A-01) and Register Map and Descriptions (RM-MPU-6500A-00)}, 2014--2016.
+
+\bibitem{orangepi_zero}
+Shenzhen Xunlong Software Co., Ltd., \textit{Orange Pi Zero Hardware Documentation and Schematics (Allwinner H2+ SoC)}, \url{http://www.orangepi.org/html/hardWare/computerAndMicrocontrollers/service-and-download/Orange-pi-zero.html}.
+
+\bibitem{linux_sunxi}
+linux-sunxi Community, \textit{Orange Pi Zero \& Allwinner H2+/H3 SoC Technical Reference}, \url{https://linux-sunxi.org/Orange_Pi_Zero} và \url{https://linux-sunxi.org/H3}.
+
+\bibitem{linux_iio}
+The Linux Kernel Organization, \textit{Industrial I/O (IIO) Subsystem --- Linux Kernel Driver API Documentation}, \url{https://www.kernel.org/doc/html/latest/driver-api/iio/index.html}.
+
+\bibitem{linux_inv_mpu6050}
+The Linux Kernel Organization, \textit{InvenSense MPU-6050/6500 Mainline IIO Driver Source Code (\texttt{drivers/iio/imu/inv\_mpu6050/})}, Linux Kernel 6.6 LTS, \url{https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/drivers/iio/imu/inv_mpu6050?h=linux-6.6.y}.
+
+\bibitem{linux_i2c_dt}
+The Linux Kernel Organization, \textit{Linux I2C/SMBus Subsystem \& Device Tree Bindings (\texttt{Documentation/\allowbreak devicetree/\allowbreak bindings/\allowbreak iio/\allowbreak imu/\allowbreak invensense,mpu6050.yaml})}, \url{https://www.kernel.org/doc/html/latest/i2c/index.html}.
+
+\bibitem{linux_irq}
+The Linux Kernel Organization, \textit{Linux Generic IRQ Handling and Threaded Interrupts Documentation (\texttt{request\_threaded\_irq})}, \url{https://www.kernel.org/doc/html/latest/core-api/genericirq.html}.
+
+\bibitem{corbet_ldd3}
+Jonathan Corbet, Alessandro Rubini, and Greg Kroah-Hartman, \textit{Linux Device Drivers}, 3rd Edition, O'Reilly Media, 2005, ISBN: 978-0-596-00590-0.
+
+\bibitem{love_lkd}
+Robert Love, \textit{Linux Kernel Development}, 3rd Edition, Addison-Wesley Professional, 2010, ISBN: 978-0-672-32946-3.
+
+\bibitem{yocto_scarthgap}
+The Yocto Project, \textit{Yocto Project 5.0 (Scarthgap) Documentation and Linux Kernel Development Manual (Working with Out-of-Tree Modules)}, \url{https://docs.yoctoproject.org/5.0/} và \url{https://docs.yoctoproject.org/scarthgap/kernel-dev/index.html}.
+
+\bibitem{meta_sunxi}
+linux-sunxi Community, \textit{meta-sunxi: OpenEmbedded/Yocto BSP Layer for Allwinner SoCs (\texttt{orange-pi-zero})}, GitHub Repository, \url{https://github.com/linux-sunxi/meta-sunxi}.
+
+\bibitem{vasquez_2025}
+Frank Vasquez and Chris Simmonds, \textit{Mastering Embedded Linux Development: Craft fast and reliable embedded solutions with Linux 6.6 and the Yocto Project 5.0 (Scarthgap)}, 4th Edition, Packt Publishing, 2025, ISBN: 978-1-80323-259-1.
+
+\bibitem{randall_2021}
+Robert Bond Randall, \textit{Vibration-based Condition Monitoring: Industrial, Automotive and Aerospace Applications}, 2nd Edition, John Wiley \& Sons, 2021, ISBN: 978-1-119-47755-6.
+
+\bibitem{scheffer_2004}
+Cornelius Scheffer and Paresh Girdhar, \textit{Practical Machinery Vibration Analysis and Predictive Maintenance}, Elsevier / Newnes, 2004, ISBN: 978-0-7506-6275-8.
+
+\bibitem{oppenheim_2009}
+Alan V. Oppenheim and Ronald W. Schafer, \textit{Discrete-Time Signal Processing}, 3rd Edition, Pearson / Prentice Hall, 2009, ISBN: 978-0-13-198842-2.
+
+\bibitem{iso_20816}
+International Organization for Standardization (ISO), \textit{ISO 20816-3:2022 --- Mechanical vibration --- Measurement and evaluation of machine vibration --- Part 3: Industrial machinery with a nominal power above 15~kW and nominal speeds between 120~r/min and 30\,000~r/min} (tham chiếu định tính bối cảnh phân cấp rung động công nghiệp).
+
+\end{thebibliography}
+
+\clearpage
+\input{content/appendix}
+
+\end{document}
