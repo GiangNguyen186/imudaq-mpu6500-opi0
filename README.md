@@ -34,14 +34,7 @@ python3 ~/imu-daq-host/analysis/qc_analyzer.py
 python3 ~/imu-daq-host/analysis/fan_fft_eval.py
 ```
 
-### 2. Biên dịch lại báo cáo PDF bằng Podman (TeX Live)
-```bash
-cd report
-podman run --rm -v "$PWD:/workdir:Z" -w /workdir docker.io/texlive/texlive:latest \
-  bash -c "pdflatex -interaction=nonstopmode main.tex && pdflatex -interaction=nonstopmode main.tex && pdflatex -interaction=nonstopmode main.tex"
-```
-
-### 3. Các phiên bản Yocto Scarthgap sử dụng để build `imudaq-image`
+### 2. Các phiên bản Yocto Scarthgap sử dụng để build `imudaq-image`
 - `poky` (`scarthgap`): `4fb7016a07507683359ebd620f1951fd5ea44bfa` (BitBake `2.8.1`, Poky `5.0.21`)
 - `meta-sunxi` (`scarthgap`): `5d0f71905afaa8a278ab44f47737e42131c4719f` (Linux `6.6.85`)
 - `meta-arm` (`scarthgap`): `0a4b911d9fd63ab29c4532a907fae3282dbdcfe4`
