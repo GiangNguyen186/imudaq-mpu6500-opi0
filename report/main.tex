@@ -17,7 +17,6 @@
 \usepackage{enumitem}
 \usepackage{lastpage}
 \usepackage[lined,boxed,commentsnumbered]{algorithm2e}
-\usepackage{enumerate}
 \usepackage{color}
 \usepackage{graphicx}							% Standard graphics package
 \usepackage{array}
@@ -256,14 +255,14 @@ FACULTY OF COMPUTER SCIENCE AND ENGINEERING }
     \textbf{\Large THIẾT KẾ VÀ HIỆN THỰC DRIVER LINUX TÙY BIẾN CHO CẢM BIẾN MPU6500 TRÊN ORANGE PI ZERO, TÍCH HỢP HỆ ĐIỀU HÀNH YOCTO VÀ ỨNG DỤNG GIÁM SÁT RUNG ĐỘNG}
     \rule{1.0\textwidth}{0.6pt}
 \end{center}
-\vspace{0.5cm}
+\vspace{0.2cm}
 
 
 \begin{center}
     {\fontsize{15}{12}\selectfont\bfseries % 13pt size, 15pt line spacing
     Class: L01 -- Group B -- Semester HK261 \\
     Submission Date: 21/12/2026 \par}
-    \vspace{0.5cm}
+    \vspace{0.3cm}
     {\fontsize{14}{12}\selectfont\bfseries
     Instructor: TS. Phan Trần Minh Khuê}
 \end{center}
@@ -304,6 +303,7 @@ Nguyễn Thanh Giang & 2310828\\
 {\footnotesize \hspace{1cm} \large Ho Chi Minh City, December 2026}
 \end{center}
 \end{titlepage}
+\setcounter{page}{2}
 
 % Thiết lập cỡ chữ chuẩn 13pt cho toàn bộ phần nội dung sau trang bìa
 \makeatletter
@@ -327,14 +327,19 @@ Nguyễn Thanh Giang & 2310828\\
 \normalsize
 
 \newpage
+\phantomsection
 \section*{PHÂN CÔNG NHIỆM VỤ THÀNH VIÊN}
 \addcontentsline{toc}{section}{Phân công nhiệm vụ thành viên}
+
+\vspace{-0.15cm}
+\noindent\textbf{Kho lưu trữ mã nguồn và dữ liệu thực nghiệm (GitHub):}\\
+\noindent\url{https://github.com/GiangNguyen186/imudaq-mpu6500-opi0}
 
 \begin{table}[H]
 \centering
 \caption{Bảng phân công nhiệm vụ các thành viên thực hiện đồ án}
 \label{tab:task_assignment}
-\footnotesize
+\linespread{1.05}\footnotesize\selectfont
 \setlength{\tabcolsep}{4pt}
 \begin{tabular}{@{}c >{\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}p{3.0cm} >{\raggedright\arraybackslash}p{7.8cm}@{}}
 \toprule
@@ -361,6 +366,44 @@ Nguyễn Thanh Giang & 2310828\\
 \end{table}
 
 \newpage
+\phantomsection
+\section*{LỜI CAM ĐOAN}
+\addcontentsline{toc}{section}{Lời cam đoan}
+
+{\setlength{\parskip}{6pt}
+\hspace*{\parindent}Nhóm thực hiện đề tài xin cam đoan rằng toàn bộ nội dung được trình bày trong báo cáo đồ án môn học Kỹ thuật Máy tính (CO4041) này là hoàn toàn thuộc về nhóm. Các thông tin, tài liệu kỹ thuật và số liệu tham khảo được sử dụng từ các nguồn khác đều được ghi rõ và trích dẫn theo quy định của Trường Đại học Bách Khoa -- Đại học Quốc gia Thành phố Hồ Chí Minh.
+
+Nhóm xin cam đoan đã tuân thủ các quy định, quy tắc và tiêu chuẩn đạo đức học thuật trong quá trình nghiên cứu, hiện thực và trình bày kết quả trong báo cáo đồ án môn học này. Nếu phát hiện ra bất kỳ sự vi phạm nào đối với lời cam đoan này, nhóm thực hiện đề tài xin chấp nhận chịu hoàn toàn trách nhiệm.
+
+\vspace{0.5cm}
+\begin{flushright}
+\textbf{Nhóm sinh viên thực hiện đề tài}
+\end{flushright}
+}
+
+\newpage
+\phantomsection
+\section*{LỜI CẢM ƠN}
+\addcontentsline{toc}{section}{Lời cảm ơn}
+
+{\setlength{\parskip}{6pt}
+\hspace*{\parindent}Trong quá trình nghiên cứu, hiện thực và viết báo cáo đồ án môn học này, nhóm thực hiện đề tài đã nhận được sự giúp đỡ và hỗ trợ đắc lực từ nhiều người.
+
+Đầu tiên, nhóm xin bày tỏ lòng biết ơn sâu sắc đến Thầy TS.~Phan Trần Minh Khuê -- giảng viên trực tiếp hướng dẫn đề tài, đã tận tình định hướng, chỉ bảo và đưa ra những ý kiến đóng góp quý báu giúp nhóm hoàn thành đồ án này.
+
+Nhóm cũng xin gửi lời cảm ơn chân thành đến quý Thầy, Cô thuộc Khoa Khoa học và Kỹ thuật Máy tính nói chung và quý Thầy, Cô giảng dạy các bộ môn thuộc chuyên ngành Kỹ thuật Máy tính nói riêng, đã trang bị cho nhóm nền tảng kiến thức chuyên môn vững chắc trong suốt quá trình học tập tại trường, tạo tiền đề quan trọng giúp nhóm có thể nghiên cứu và triển khai thành công đề tài này.
+
+Ngoài ra, nhóm cũng muốn gửi lời cảm ơn đến gia đình, bạn bè và những người đã luôn ủng hộ, động viên và giúp đỡ nhóm trong suốt quá trình nghiên cứu, thực nghiệm và hoàn thiện báo cáo này.
+
+Cuối cùng, nhóm hy vọng rằng những kết quả nghiên cứu và hiện thực trong đồ án này sẽ mang lại những đóng góp hữu ích cho cộng đồng, tạo cơ sở cho các giai đoạn phát triển tiếp theo và có giá trị trong thực tiễn.
+
+\vspace{0.5cm}
+\begin{flushright}
+\textbf{Nhóm sinh viên thực hiện đề tài}
+\end{flushright}
+}
+
+\newpage
 
 \renewcommand{\contentsname}{MỤC LỤC}
 \renewcommand{\listfigurename}{DANH MỤC HÌNH VẼ}
@@ -378,16 +421,23 @@ Nguyễn Thanh Giang & 2310828\\
 \listoftables
 
 \newpage
+\phantomsection
 \section*{DANH MỤC CÁC TỪ VIẾT TẮT}
 \addcontentsline{toc}{section}{Danh mục các từ viết tắt}
 
-\begin{table}[H]
-\centering
-\footnotesize
-\begin{tabular}{@{}>{\raggedright\arraybackslash}p{3.2cm} >{\raggedright\arraybackslash}p{5.8cm} >{\raggedright\arraybackslash}p{6.0cm}@{}}
+{\footnotesize
+\renewcommand{\arraystretch}{1.18}
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{3.2cm} >{\raggedright\arraybackslash}p{5.8cm} >{\raggedright\arraybackslash}p{6.0cm}@{}}
 \toprule
 \textbf{Từ viết tắt} & \textbf{Thuật ngữ tiếng Anh} & \textbf{Diễn giải tiếng Việt} \\
 \midrule
+\endfirsthead
+\toprule
+\textbf{Từ viết tắt} & \textbf{Thuật ngữ tiếng Anh} & \textbf{Diễn giải tiếng Việt} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
 \textbf{ADC} & Analog-to-Digital Converter & Bộ chuyển đổi tương tự sang số \\
 \midrule
 \textbf{BSP} & Board Support Package & Gói phần mềm hỗ trợ bo mạch \\
@@ -433,9 +483,9 @@ Nguyễn Thanh Giang & 2310828\\
 \textbf{SBC / SoC} & Single-Board Computer / System-on-Chip & Máy tính một bo mạch / Hệ thống trên vi mạch \\
 \midrule
 \textbf{SSH / UART} & Secure Shell / Universal Asynchronous Receiver-Transmitter & Giao thức dòng lệnh bảo mật / Cổng truyền nối tiếp bất đồng bộ \\
-\bottomrule
-\end{tabular}
-\end{table}
+\end{longtable}
+\addtocounter{table}{-1}
+}
 
 \newpage
 \input{content/ch1}
@@ -503,6 +553,18 @@ Alan V. Oppenheim and Ronald W. Schafer, \textit{Discrete-Time Signal Processing
 
 \bibitem{iso_20816}
 International Organization for Standardization (ISO), \textit{ISO 20816-3:2022 --- Mechanical vibration --- Measurement and evaluation of machine vibration --- Part 3: Industrial machinery with a nominal power above 15~kW and nominal speeds between 120~r/min and 30\,000~r/min} (tham chiếu định tính bối cảnh phân cấp rung động công nghiệp).
+
+\bibitem{pedotti_2016}
+Luciane Agnoletti dos Santos Pedotti, Ricardo Mazza Zago, and Fabiano Fruett, ``Instrument based on MEMS accelerometer for vibration and unbalance analysis in rotating machines,'' \textit{2016 1st International Symposium on Instrumentation Systems, Circuits and Transducers (INSCIT)}, IEEE, 2016, DOI: \texttt{10.1109/INSCIT.2016.7598212}.
+
+\bibitem{varanis_2018}
+Marcus Varanis, Anderson Silva, Arthur Mereles, and Robson Pederiva, ``MEMS accelerometers for mechanical vibrations analysis: a comprehensive review with applications,'' \textit{Journal of the Brazilian Society of Mechanical Sciences and Engineering}, Vol.~40, Art.~527, pp.~1--18, Springer, 2018, DOI: \texttt{10.1007/s40430-018-1445-5}.
+
+\bibitem{soto_ocampo_2020}
+César Ricardo Soto-Ocampo, José Manuel Mera, Juan David Cano-Moreno, and José Luis Garcia-Bernardo, ``Low-Cost, High-Frequency, Data Acquisition System for Condition Monitoring of Rotating Machinery through Vibration Analysis---Case Study,'' \textit{Sensors}, Vol.~20, No.~12, Art.~3493, MDPI, 2020, DOI: \texttt{10.3390/s20123493}.
+
+\bibitem{ahmed_2023}
+Hasnet Eftakher Ahmed, Sahereh Sahandabadi, Bhawya, and Mohammed Jalal Ahamed, ``Application of MEMS Accelerometers in Dynamic Vibration Monitoring of a Vehicle,'' \textit{Micromachines}, Vol.~14, No.~5, Art.~923, MDPI, 2023, DOI: \texttt{10.3390/mi14050923}.
 
 \end{thebibliography}
 

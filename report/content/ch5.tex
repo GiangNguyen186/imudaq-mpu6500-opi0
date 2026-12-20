@@ -26,7 +26,9 @@ Nhìn nhận khách quan từ các số liệu đo đạc và giới hạn thờ
     \item \textbf{Phạm vi thực nghiệm quạt và biên độ thang đo $\pm 4g$ còn hạn chế:} Tập dữ liệu 35 tệp mới thu trên \textbf{một quạt duy nhất, một cấp tốc độ, một vị trí gắn}, cỡ mẫu lớp \texttt{SEVERE} còn ít ($n = 6$), chưa cân đo khối lượng vật lệch tâm ($m$) và bán kính ($r$) để đối chiếu đường cong lý thuyết $F = mr\omega^2$, và đỉnh rung \texttt{SEVERE} đã chạm \texttt{3.8037g} (\textbf{95.1\%} thang $\pm 4g$ --- tuy có \texttt{0} mẫu cắt đỉnh nhưng biên dự trữ an toàn dưới 5\%). Ngoài ra, cảm biến chưa qua bước hiệu chuẩn tĩnh 6 hướng hay đối chiếu với một cảm biến gia tốc tham chiếu độc lập, và chuẩn \texttt{ISO~20816-3}~\cite{iso_20816} mới dừng ở mức tham chiếu định tính do chưa tích phân sang vận tốc rung (mm/s).
 \end{enumerate}
 
-\subsection{Hướng cải thiện kỹ thuật (Lộ trình Đồ án Tốt nghiệp --- Giai đoạn 2)}
+\subsection{Hướng cải thiện và Kế hoạch triển khai Giai đoạn 2 (Đồ án Tốt nghiệp)}
+
+\subsubsection{Nội dung cải thiện kỹ thuật trọng tâm}
 
 Để khắc phục trực tiếp năm hạn chế nêu trên và phát triển hệ thống thành sản phẩm giám sát công nghiệp hoàn chỉnh ở Giai đoạn~2 (Đồ án Tốt nghiệp), nhóm xác định năm hướng nâng cấp trọng tâm:
 
@@ -34,6 +36,71 @@ Nhìn nhận khách quan từ các số liệu đo đạc và giới hạn thờ
     \item \textbf{Nâng cấp Driver lên phiên bản v2 (Top-half Timestamping \& Fault Injection):} Bổ sung hàm xử lý ngắt tầng trên (\textit{hard IRQ top-half}) ghi ngay mốc thời gian \texttt{ktime\_get\_ns()} khi chân \texttt{PA6} có cạnh lên kết hợp bộ ước lượng chu kỳ thực đo (tránh hoàn toàn bước $\Delta t < 0$ và đưa Timestamp Jitter \textit{Idle} xuống tiệm cận mức $< 0.2$~ms của mainline); triển khai bài thử gây tràn FIFO có chủ đích để kiểm chứng \texttt{fifo\_overflow\_count > 0}, chuyển khóa sang cơ chế an toàn khi timeout I2C, đồng thời chạy trọn bộ kiểm tra \texttt{checkpatch.pl}, \texttt{sparse}, \texttt{kmemleak} và ghi log \texttt{/proc/meminfo} qua 100 chu kỳ nạp/gỡ.
     \item \textbf{Cải thiện phần cứng giao tiếp và cơ chế phục hồi bus:} Thiết kế mạch mở rộng (\textit{shield/hat}) cắm trực tiếp lên header 26 chân của Orange Pi Zero với điện trở kéo lên chuẩn, đo kiểm dạng sóng I2C bằng logic analyzer/dao động ký, bổ sung cơ chế \textit{I2C bus recovery} hoặc chuyển sang bus \textbf{SPI} để vận hành tin cậy ở tần số lấy mẫu 500~Hz--1~kHz.
     \item \textbf{Mở rộng hỗ trợ đa họ MPU với công cụ cấu hình CLI ở User-space:} Tổ chức bảng mô tả chip (\texttt{chip\_info}) theo \texttt{of\_device\_id} và giao diện CLI để người dùng lựa chọn linh hoạt định danh cảm biến trong họ InvenSense (MPU6050/MPU6500/MPU9250) cũng như cấu hình động dải đo ($\pm 4g / \pm 8g / \pm 16g$) mà vẫn giữ nguyên luồng đọc tinh gọn bỏ qua các lớp trung gian thừa.
-    \item \textbf{Chuẩn hóa thực nghiệm cơ khí và hiệu chuẩn cảm biến:} Thực hiện hiệu chuẩn tĩnh 6 hướng ($\pm X, \pm Y, \pm Z$) đo bias/scale/mật độ nhiễu, cân đo nhiều mức khối lượng lệch tâm $m$ và bán kính $r$ trên nhiều cấp tốc độ quạt để kiểm chứng quan hệ $F = mr\omega^2$, thử nghiệm ở thang $\pm 8g$ loại bỏ nguy cơ clipping, và bổ sung tích phân số có lọc thông cao sang vận tốc rung (mm/s) để đối chiếu định lượng với tiêu chuẩn \texttt{ISO~20816-3} trên động cơ công suất lớn.
+    \item \textbf{Chuẩn hóa thực nghiệm cơ khí và hiệu chuẩn cảm biến:} Thực hiện hiệu chuẩn tĩnh 6 hướng ($\pm X, \pm Y, \pm Z$) đo bias/scale/mật độ nhiễu, cân đo nhiều mức khối lượng lệch tâm $m$ và bán kính $r$ trên nhiều cấp tốc độ quạt (đo độc lập bằng tachometer) để kiểm chứng quan hệ $F = mr\omega^2$, thử nghiệm ở thang $\pm 8g$ loại bỏ nguy cơ clipping, và bổ sung tích phân số có lọc thông cao sang vận tốc rung (mm/s) để đối chiếu định lượng với tiêu chuẩn \texttt{ISO~20816-3} trên động cơ công suất lớn.
     \item \textbf{Hoàn thiện kiến trúc IIoT giám sát phân tán và chẩn đoán bằng AI:} Xây dựng dịch vụ nền (\textit{daemon}) trên thiết bị biên gửi dữ liệu/đặc trưng ($RMS_{3D}$, phổ FFT) qua giao thức \textbf{MQTT} về cụm \textbf{Node-RED --- InfluxDB --- Grafana} để hiển thị trực tuyến 24/7, đồng thời tích hợp mô hình học máy gọn nhẹ nhằm phân loại đa dạng hư hỏng cơ khí (mất cân bằng, lệch trục, mòn ổ bi) trên quạt công nghiệp và thiết bị quay thực tế.
 \end{itemize}
+
+\subsubsection{Kế hoạch triển khai chi tiết (Thời gian, Nhân sự và Kết quả mong đợi)}
+
+Nhằm bảo đảm tính khả thi và kiểm soát tiến độ trong khung thời gian một học kỳ Đồ án Tốt nghiệp (\textbf{16~tuần}), kế hoạch Giai đoạn~2 được chia thành bốn pha nối tiếp nhau, phân công rõ trách nhiệm theo đúng thế mạnh chuyên môn của ba thành viên từ Giai đoạn~1 và gắn kèm tiêu chí nghiệm thu định lượng như minh họa tổng quan trên sơ đồ lộ trình Hình~\ref{fig:ch5_phase2_roadmap} và chi tiết trong Bảng~\ref{tab:ch5_phase2_plan}.
+
+\begin{figure}[H]
+\centering
+\resizebox{0.98\textwidth}{!}{%
+\begin{tikzpicture}[
+    font=\footnotesize,
+    bar/.style={draw=black, thick, fill=white, minimum height=0.82cm, minimum width=2.55cm, align=center, inner sep=2.5pt, font=\scriptsize}
+]
+    % Left label column: 0..6.4cm (generous margin for all phase titles); 4 phase columns each 2.8cm: 6.4..17.6cm
+    \draw[thick] (0, 0) -- (17.7, 0);
+    \node[font=\footnotesize\bfseries, anchor=west] at (0.15, 0.35) {Hạng mục / Pha};
+    \foreach \w/\lbl in {6.4/Tuần 1--4, 9.2/Tuần 5--8, 12.0/Tuần 9--12, 14.8/Tuần 13--16} {
+        \draw[dashed, black!45] (\w, 0.55) -- (\w, -4.20);
+        \node[font=\footnotesize\bfseries] at (\w+1.4, 0.35) {\lbl};
+    }
+    \draw[dashed, black!45] (17.6, 0.55) -- (17.6, -4.20);
+
+    % Row 1
+    \node[anchor=west] at (0.15, -0.60) {\textbf{Pha 1:} Driver v2 \& Kiểm thử};
+    \node[bar] at (7.8, -0.60) {Top-half Timestamp\\Fault Injection};
+
+    % Row 2
+    \node[anchor=west] at (0.15, -1.60) {\textbf{Pha 2:} PCB Hat, SPI \& Đa MPU};
+    \node[bar] at (10.6, -1.60) {PCB Hat, 1~kHz\\Đa MPU + CLI};
+
+    % Row 3
+    \node[anchor=west] at (0.15, -2.60) {\textbf{Pha 3:} Thực nghiệm \& IIoT};
+    \node[bar] at (13.4, -2.60) {$F = mr\omega^2$, ISO\\MQTT + Grafana};
+
+    % Row 4
+    \node[anchor=west] at (0.15, -3.60) {\textbf{Pha 4:} AI, Yocto v2 \& Luận văn};
+    \node[bar] at (16.2, -3.60) {AI $\ge 95\%$, Yocto v2\\Hoàn thiện Luận văn};
+
+    \draw[thick] (0, -4.20) -- (17.7, -4.20);
+\end{tikzpicture}%
+}
+\vspace{0.4cm}
+\caption{Lộ trình tiến độ 16 tuần dự kiến cho Giai đoạn 2 (Đồ án Tốt nghiệp)}
+\label{fig:ch5_phase2_roadmap}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\caption{Kế hoạch triển khai Giai đoạn 2 (Đồ án Tốt nghiệp --- 16 tuần): nội dung, thời gian, nhân sự và kết quả mong đợi}
+\label{tab:ch5_phase2_plan}
+\linespread{1.06}\footnotesize\selectfont
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{1.8cm} >{\raggedright\arraybackslash}p{4.5cm} >{\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}p{5.5cm}@{}}
+\toprule
+\textbf{Giai đoạn \& Thời gian} & \textbf{Nội dung công việc chính} & \textbf{Nhân sự phụ trách} & \textbf{Kết quả mong đợi \& Tiêu chí nghiệm thu} \\
+\midrule
+\textbf{Pha 1}\newline Tuần 1--4 & Nâng cấp \texttt{mpu6500\_imudaq} v2 (top-half \texttt{ktime\_get\_ns()}, khử $\Delta t < 0$, khóa an toàn khi timeout); chạy \textit{fault injection} tràn FIFO; kiểm thử tĩnh/động (\texttt{checkpatch.pl}, \texttt{sparse}, \texttt{kmemleak}, 100 chu kỳ nạp/gỡ). & \textbf{Chính:} Phạm Minh Đức\newline \textbf{Phối hợp:} Nguyễn Thanh Giang (chạy tải/bo thật) & Bản driver v2: $J_{\text{p99}}$ chế độ \textit{Idle} $< 0.2$~ms, \textbf{0} bước $\Delta t < 0$; bài thử \textit{fault injection} chứng minh \texttt{fifo\_overflow\_count > 0} và tự phục hồi; 0 cảnh báo rò rỉ bộ nhớ trên \texttt{kmemleak}/\texttt{Slab}. \\
+\midrule
+\textbf{Pha 2}\newline Tuần 5--8 & Thiết kế và lắp ráp mạch mở rộng PCB Hat (I2C kéo lên chuẩn + tùy chọn SPI); đo sóng bằng logic analyzer; mở rộng driver hỗ trợ đa họ MPU (6050/6500/9250) + thang $\pm 8g/\pm 16g$ qua CLI; hiệu chuẩn tĩnh 6 hướng. & \textbf{Chính:} Nguyễn Thanh Giang (PCB, đo sóng, hiệu chuẩn); Phạm Minh Đức (driver đa chip, SPI/CLI)\newline \textbf{Hỗ trợ:} Võ Đặng Thanh Bình (tài liệu CLI) & Mạch PCB Hat vận hành ổn định tại \textbf{500~Hz--1~kHz} (0 lỗi khóa bus); công cụ CLI chuyển định danh MPU và dải đo thành công; bảng tham số bias/scale 6 hướng của cảm biến. \\
+\midrule
+\textbf{Pha 3}\newline Tuần 9--12 & Thu dữ liệu thực nghiệm đa mức khối lượng lệch tâm ($m, r$) và nhiều cấp tốc độ đo bằng tachometer; tích phân sang vận tốc rung (mm/s); triển khai daemon \textbf{MQTT} $\rightarrow$ \textbf{Node-RED / InfluxDB / Grafana}. & \textbf{Chính:} Nguyễn Thanh Giang (thực nghiệm cơ khí); Phạm Minh Đức (MQTT daemon \& cụm IIoT)\newline \textbf{Hỗ trợ:} Võ Đặng Thanh Bình (kiểm tra CSV, đối chiếu \texttt{ISO 20816-3}) & Đường cong thực nghiệm khớp lý thuyết $F = mr\omega^2$; biểu đồ vận tốc mm/s đối chiếu định lượng \texttt{ISO~20816-3}; bảng điều khiển Grafana cập nhật trực tuyến $RMS_{3D}$, phổ FFT và trạng thái cảnh báo. \\
+\midrule
+\textbf{Pha 4}\newline Tuần 13--16 & Huấn luyện và đánh giá mô hình học máy nhẹ phân loại đa lỗi cơ khí (bình thường, mất cân bằng, lệch trục, mòn ổ bi); đóng gói ảnh \texttt{imudaq-image} v2 trên Yocto; kiểm thử tích hợp toàn hệ thống và viết Luận văn. & \textbf{Chính:} Phạm Minh Đức (mô hình AI \& Yocto v2); Nguyễn Thanh Giang (kiểm thử thực tế)\newline \textbf{Hỗ trợ:} Võ Đặng Thanh Bình (tổng hợp báo cáo \& kiểm thử giao diện) & Mô hình chẩn đoán đạt độ chính xác $\ge 95\%$ trên tập kiểm tra độc lập; ảnh Yocto v2 tái lập hoàn chỉnh; kho mã nguồn tài liệu hóa và Luận văn Tốt nghiệp hoàn thiện. \\
+\bottomrule
+\end{tabular}
+\end{table}

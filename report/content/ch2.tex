@@ -2,7 +2,7 @@
 
 Việc tự xây dựng một trình điều khiển nhân Linux cho cảm biến quán tính trên bo mạch ARM thay thế giải pháp thăm dò ở tầng người dùng không thể tiến hành cảm tính, mà đòi hỏi phải đối chiếu chính xác đặc tả thanh ghi của cảm biến MPU6500 (địa chỉ I2C \texttt{0x68}), sơ đồ phần cứng của bo mạch Orange Pi Zero cũng như cơ chế vận hành nội tại của nhân Linux và hệ thống build Yocto. Xuất phát từ yêu cầu đó, các tài liệu kỹ thuật gốc, đặc tả bo mạch và giải pháp liên quan được phân tích trước hết nhằm xác lập cơ sở đối chứng (Mục~2.1), từ đó hệ thống hóa chuỗi kiến thức lý thuyết cốt lõi từ giao tiếp I2C, Device Tree, hệ thống con IIO, ngắt Threaded IRQ đến chỉ số rung động $RMS_{3D}$ (Mục~2.2) làm nền tảng trực tiếp cho khâu thiết kế kiến trúc tiếp theo.
 
-\subsection{Phân tích các nguồn tài liệu tham khảo}
+\subsection{Phân tích các nguồn tài liệu kỹ thuật và nghiên cứu liên quan}
 
 \subsubsection{Datasheet và Register Map MPU-6500 (InvenSense/TDK)}
 
@@ -81,6 +81,40 @@ Từ bảng phân bổ chân Port~A trên Hình~\ref{fig:opi0_gpio1}, có thể 
     \item \textbf{Cổng Debug UART0:} Hai chân \texttt{PA4} (\texttt{UART-TX}) và \texttt{PA5} (\texttt{UART-RX}) được đưa ra đầu nối 3 chân \texttt{J3} (\texttt{SIP1x3}) gồm \texttt{GND} (Pin~1), \texttt{CPUX-URX} (Pin~2) và \texttt{CPUX-UTX} (Pin~3) như trên Hình~\ref{fig:opi0_debug}. Cổng UART này là kênh theo dõi nhật ký khởi động U-Boot/Linux và cứu hộ bắt buộc trong quá trình phát triển kernel driver.
 \end{itemize}
 
+\subsubsection{Các nghiên cứu khoa học liên quan}
+
+Bên cạnh các đặc tả phần cứng và mã nguồn nhân Linux, nhóm khảo sát bốn công trình nghiên cứu đã được công bố trên các tạp chí và hội nghị khoa học uy tín (IEEE, Springer, MDPI) liên quan trực tiếp đến bài toán sử dụng cảm biến gia tốc MEMS chi phí thấp và máy tính nhúng cho giám sát rung động thiết bị quay:
+\begin{enumerate}
+    \item \textbf{Pedotti và cộng sự (2016)~\cite{pedotti_2016}:} Nghiên cứu xây dựng thiết bị đo dựa trên cảm biến gia tốc MEMS chi phí thấp nhằm phân tích rung động và phát hiện lỗi mất cân bằng động trên máy quay bằng biến đổi Fourier nhanh (FFT). Công trình chứng minh biên độ đỉnh phổ tại tần số quay cơ bản $1\times$ là đặc trưng tin cậy cho trạng thái mất cân bằng rô-to mà không nhất thiết phải sử dụng cảm biến áp điện công nghiệp đắt tiền.
+    \item \textbf{Varanis và cộng sự (2018)~\cite{varanis_2018}:} Công bố bài tổng quan toàn diện về ứng dụng cảm biến gia tốc MEMS trong phân tích rung động cơ học kết hợp các nền tảng thu thập chi phí thấp. Các tác giả khẳng định cảm biến MEMS tái tạo tốt thành phần tần số cơ bản và họa âm bậc thấp của cơ cấu quay, đồng thời nhấn mạnh yêu cầu chặt chẽ về bộ lọc chống chồng phổ, độ ổn định tần số lấy mẫu và độ đều chu kỳ mẫu trong khâu thu thập.
+    \item \textbf{Soto-Ocampo và cộng sự (2020)~\cite{soto_ocampo_2020}:} Thiết kế hệ thống thu thập dữ liệu (DAQ) rung động chi phí thấp dựa trên máy tính nhúng một bo mạch (Raspberry Pi) kết hợp mạch điều kiện hóa tín hiệu và ADC ngoài để giám sát tình trạng ổ bi trên băng thử máy quay bằng phân tích phổ FFT và đường bao. Kết quả cho thấy kiến trúc SBC chạy Linux có khả năng đảm nhiệm vai trò nút thu thập biên với chi phí thấp hơn nhiều lần so với thiết bị DAQ thương mại.
+    \item \textbf{Ahmed và cộng sự (2023)~\cite{ahmed_2023}:} Đánh giá thực nghiệm trực tiếp nhiều cảm biến gia tốc MEMS thương mại --- trong đó có \textbf{MPU6050} (cùng họ InvenSense với MPU6500) --- đối chứng với cảm biến áp điện tham chiếu trên các cụm cơ khí động (bao gồm quạt làm mát và khung động cơ), dùng phổ FFT để tách các đỉnh tần số đặc trưng của nguồn quay.
+\end{enumerate}
+
+Bảng~\ref{tab:ch2_related_works} tóm tắt bốn nghiên cứu liên quan và xác định khoảng trống kỹ thuật ở tầng hệ thống nhúng mà đồ án này tập trung giải quyết.
+
+\begin{table}[H]
+\centering
+\caption{Tổng hợp các nghiên cứu khoa học liên quan và vị trí đóng góp của đề tài}
+\label{tab:ch2_related_works}
+\footnotesize
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{3.0cm} >{\raggedright\arraybackslash}p{3.6cm} >{\raggedright\arraybackslash}p{4.1cm} >{\raggedright\arraybackslash}p{4.3cm}@{}}
+\toprule
+\textbf{Công trình} & \textbf{Cảm biến \& Nền tảng} & \textbf{Phương pháp chính} & \textbf{Khoảng trống đối với đề tài} \\
+\midrule
+Pedotti và cs. (2016)~\cite{pedotti_2016} & Gia tốc kế MEMS đa trục trên máy quay & Thu mẫu gia tốc và phân tích phổ FFT đỉnh $1\times$ phát hiện mất cân bằng & Tập trung vào nguyên lý đo lường thiết bị; không triển khai tầng nhân Linux IIO hay Yocto. \\
+\midrule
+Varanis và cs. (2018)~\cite{varanis_2018} & Nhiều họ MEMS kết hợp vi điều khiển chi phí thấp & Tổng quan đối chiếu MEMS với cảm biến áp điện; phân tích miền thời gian/tần số & Chủ yếu dựa trên vi điều khiển độc lập (Arduino), thiếu hệ sinh thái Linux và cơ chế kiểm toán mất mẫu kernel. \\
+\midrule
+Soto-Ocampo và cs. (2020)~\cite{soto_ocampo_2020} & Gia tốc kế + mạch ADC ngoài trên Raspberry Pi & Hệ DAQ chi phí thấp giám sát ổ bi bằng FFT và phân tích đường bao & Cần mạch ADC mở rộng và hệ điều hành Linux phổ thông cài sẵn; không xây dựng kernel IIO driver tùy biến hay Yocto. \\
+\midrule
+Ahmed và cs. (2023)~\cite{ahmed_2023} & MPU6050, ADXL335, LSM9DS1 đối chứng áp điện & Đo rung cụm động cơ/quạt, tách đỉnh tần số bằng FFT & Tập trung đánh giá đặc tính cảm biến ở tầng ứng dụng, không tối ưu driver FIFO/ngắt cứng và đối chứng A/B tầng nhân. \\
+\midrule
+\textbf{Đề tài hiện tại (IMU-DAQ)} & \textbf{MPU6500 (\texttt{0x68}) trên Orange Pi Zero (Yocto 5.0)} & \textbf{Custom IIO driver (505 LOC) + FIFO/IRQ + $RMS_{3D}$ \& FFT $1\times$} & \textbf{Lấp khoảng trống tầng nhân:} kiểm soát trắng thanh ghi, xuất \texttt{fifo\_overflow\_count} ra \texttt{sysfs}, đối chứng A/B trực tiếp với mainline \texttt{6.6.85}. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
 \subsubsection{So sánh các giải pháp thu thập IMU hiện có và đối chiếu kiến trúc với Mainline}
 
 Để định vị rõ chỗ đứng kỹ thuật của giải pháp đề xuất, Bảng~\ref{tab:ch2_related_compare} tổng hợp ưu, nhược điểm của bốn phương án thu thập dữ liệu IMU phổ biến trong các bài toán giám sát rung động.
@@ -154,6 +188,7 @@ MPU6500 tích hợp bộ nhớ đệm phần cứng \textbf{FIFO dung lượng 5
 \centering
 \caption{Tóm tắt các thanh ghi MPU6500 sử dụng trong driver \texttt{mpu6500\_imudaq}}
 \label{tab:ch2_mpu6500_regs}
+\footnotesize
 \begin{tabular}{@{}>{\raggedright\arraybackslash}p{4.2cm} >{\raggedright\arraybackslash}p{2.5cm} >{\raggedright\arraybackslash}p{8.3cm}@{}}
 \toprule
 \textbf{Tên thanh ghi} & \textbf{Địa chỉ} & \textbf{Chức năng và cấu hình sử dụng} \\

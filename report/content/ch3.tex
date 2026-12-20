@@ -1,10 +1,218 @@
 \section{PHƯƠNG PHÁP VÀ HƯỚNG GIẢI QUYẾT}
 
-Khi đặc tả phần cứng và cơ sở lý thuyết đã được xác lập, thách thức tiếp theo nằm ở việc tổ chức thiết kế một hệ thống gồm nhiều tầng phụ thuộc chặt chẽ lẫn nhau --- từ đấu nối mạch điện, Device Tree, kernel driver, ảnh hệ điều hành Yocto đến kịch bản kiểm thử --- sao cho dễ cô lập lỗi, tái lập được môi trường và đánh giá hiệu năng một cách sòng phẳng với driver mainline. Để giải quyết yêu cầu này, đồ án áp dụng chiến lược triển khai từ dưới lên (\textit{Bottom-Up}, Mục~3.1) trên khung kiến trúc phân tầng tách bạch biên -- trạm (Mục~3.2), đi sâu thiết kế kỹ thuật tại từng tầng cùng phương án đối chứng A/B (Mục~3.3) và làm rõ luồng dữ liệu xuyên suốt từ phần cứng cảm biến tới phần mềm chẩn đoán (Mục~3.4).
+Khi đặc tả phần cứng và cơ sở lý thuyết đã được xác lập, câu hỏi cần trả lời trước khi đi vào chi tiết mạch điện hay mã nguồn nhân Linux là: \textit{hệ thống phục vụ ai, tiêu chí định lượng nào xác định đề tài đạt yêu cầu, và giữa nhiều phương án kỹ thuật khả dĩ tại từng tầng thì đâu là lựa chọn hợp lý nhất?} Xuất phát từ cách đặt vấn đề đó, chương này mở đầu bằng kịch bản sử dụng rút gọn, sơ đồ Use Case, sơ đồ quy trình vận hành thực tế cùng bộ yêu cầu chức năng (FR) và phi chức năng đo lường được (NFR) đặt ra trước khi thực nghiệm (Mục~3.1); tiếp theo phân tích, so sánh các phương án giải pháp thay thế kèm biện luận lựa chọn và chiến lược triển khai từ dưới lên (\textit{Bottom-Up}, Mục~3.2) trên khung kiến trúc phân tầng tách bạch biên -- trạm (Mục~3.3), đi sâu thiết kế kỹ thuật tại từng tầng cùng phương án đối chứng A/B (Mục~3.4) và tổng hợp luồng dữ liệu xuyên suốt từ phần cứng cảm biến tới phần mềm chẩn đoán (Mục~3.5).
 
-\subsection{Hướng tiếp cận Bottom-Up}
+\subsection{Kịch bản sử dụng và Đặc tả yêu cầu hệ thống}
 
-Nếu ở Chương~1 bài toán được đặt vấn đề theo hướng \textit{Top-Down} --- đi từ nhu cầu giám sát rung động động cơ quay và quạt công nghiệp tới yêu cầu khắc phục các khuyết điểm của driver sẵn có --- thì trong quá trình hiện thực kỹ thuật, đồ án áp dụng chặt chẽ phương pháp \textbf{tiếp cận từ dưới lên (\textit{Bottom-Up})}. Cách tiếp cận này giúp cô lập lỗi ở từng tầng độc lập, đảm bảo tầng dưới hoạt động ổn định trước khi xây dựng tầng kế tiếp:
+\subsubsection{Kịch bản sử dụng thực tế và Sơ đồ Use Case}
+
+Khác với các phần mềm nghiệp vụ có nhiều nhóm người dùng cuối phức tạp, hệ thống IMU-DAQ là một nền tảng nhúng chuyên biệt gồm driver nhân Linux, công cụ thu thập dòng lệnh và ứng dụng phân tích trên máy trạm. Hệ thống phục vụ trực tiếp hai nhóm tác nhân (\textit{actor}) chính với hai kịch bản sử dụng cốt lõi như minh họa trên sơ đồ Use Case (Hình~\ref{fig:ch3_usecase}):
+
+\begin{itemize}
+    \item \textbf{Kịch bản A --- Kỹ sư vận hành / bảo trì giám sát rung động quạt:} Kỹ sư gắn cố định module cảm biến MPU6500 lên bầu động cơ quạt, cấp nguồn bo mạch Orange Pi Zero và nối cáp mạng Ethernet về máy trạm Fedora. Từ máy trạm, kỹ sư chỉ cần gọi một lệnh thu thập qua SSH (\texttt{imu-capture -{}-rate 200 -{}-duration 10 -{}-stdout}) để nhận chuỗi gia tốc CSV, thực hiện hiệu chuẩn ngưỡng nền lần đầu (lưu vào \texttt{thresholds.json}), sau đó chạy \texttt{fan\_monitor.py} hoặc \texttt{fan\_fft\_eval.py} để đọc kết luận trạng thái vận hành (\texttt{OFF}, \texttt{NORMAL}, \texttt{SLIGHT IMBALANCE}, \texttt{SEVERE IMBALANCE}) cùng biểu đồ $RMS_{3D}$ và phổ tần số $1\times$ nhằm quyết định thời điểm vệ sinh hoặc cân bằng lại cánh quạt.
+    \item \textbf{Kịch bản B --- Kỹ sư hệ thống nhúng / phát triển Driver:} Kỹ sư chỉnh sửa mã nguồn driver \texttt{mpu6500\_imudaq} hoặc cấu hình Device Tree trong layer \texttt{meta-imudaq}, biên dịch ảnh đĩa khởi động \texttt{imudaq-image.wic.gz} bằng Yocto trong container Podman và nạp lên thẻ nhớ microSD. Trên bo mạch thật, kỹ sư dùng kịch bản \texttt{switch\_driver.sh} để chuyển nóng giữa driver mainline và custom driver, sau đó chạy bộ kiểm thử tự động \texttt{run\_ab\_benchmark.sh} và \texttt{qc\_analyzer.py} để đối chiếu tải CPU, Timestamp Jitter và kiểm tra trực tiếp chỉ số \texttt{fifo\_overflow\_count}.
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\resizebox{0.97\textwidth}{!}{%
+\begin{tikzpicture}[
+    font=\footnotesize,
+    uc/.style={draw=black, thick, ellipse, fill=white, align=center, inner xsep=4pt, inner ysep=3pt},
+    line/.style={thick, draw=black}
+]
+    % Use cases stacked cleanly in center column
+    \node[uc] (uc1) at (0, 6.0) {UC-1: Lắp cảm biến \& cấp nguồn};
+    \node[uc] (uc2) at (0, 5.0) {UC-2: Thu dữ liệu qua SSH (\texttt{imu-capture})};
+    \node[uc] (uc3) at (0, 4.0) {UC-3: Hiệu chuẩn ngưỡng (\texttt{thresholds.json})};
+    \node[uc] (uc4) at (0, 3.0) {UC-4: Phân tích $RMS_{3D}$, FFT $1\times$ \& cảnh báo};
+    \node[uc] (uc5) at (0, 2.0) {UC-5: Build ảnh Yocto \& nạp microSD};
+    \node[uc] (uc6) at (0, 1.0) {UC-6: Chuyển nóng driver (\texttt{unbind}/\texttt{bind})};
+    \node[uc] (uc7) at (0, 0.0) {UC-7: Benchmark A/B \& kiểm tra \texttt{overflow}};
+
+    % Automatic system boundary around all use cases (zero overlap guaranteed)
+    \node[draw=black, thick, dashed, rounded corners=4pt, inner xsep=12pt, inner ysep=14pt,
+          fit=(uc1)(uc2)(uc3)(uc4)(uc5)(uc6)(uc7)] (sys) {};
+    \node[fill=white, font=\footnotesize\bfseries, inner sep=3pt] at (sys.north) {Hệ thống thu thập \& giám sát rung động IMU-DAQ};
+
+    % Left Actor strictly outside sys.west
+    \coordinate (aL) at ($(sys.west)+(-1.95, 1.55)$);
+    \draw[thick] ($(aL)+(0,0.52)$) circle (0.20);
+    \draw[thick] ($(aL)+(0,0.32)$) -- ($(aL)+(0,-0.24)$);
+    \draw[thick] ($(aL)+(-0.30,0.12)$) -- ($(aL)+(0.30,0.12)$);
+    \draw[thick] ($(aL)+(0,-0.24)$) -- ($(aL)+(-0.24,-0.64)$);
+    \draw[thick] ($(aL)+(0,-0.24)$) -- ($(aL)+(0.24,-0.64)$);
+    \node[align=center, font=\footnotesize\bfseries] at ($(aL)+(0,-1.12)$) {Kỹ sư vận hành\\(Giám sát quạt)};
+
+    % Right Actor strictly outside sys.east
+    \coordinate (aR) at ($(sys.east)+(1.95, -1.25)$);
+    \draw[thick] ($(aR)+(0,0.52)$) circle (0.20);
+    \draw[thick] ($(aR)+(0,0.32)$) -- ($(aR)+(0,-0.24)$);
+    \draw[thick] ($(aR)+(-0.30,0.12)$) -- ($(aR)+(0.30,0.12)$);
+    \draw[thick] ($(aR)+(0,-0.24)$) -- ($(aR)+(-0.24,-0.64)$);
+    \draw[thick] ($(aR)+(0,-0.24)$) -- ($(aR)+(0.24,-0.64)$);
+    \node[align=center, font=\footnotesize\bfseries] at ($(aR)+(0,-1.12)$) {Kỹ sư nhúng\\(Driver \& Yocto)};
+
+    % Clean association lines
+    \draw[line] ($(aL)+(0.38,0.12)$) -- (uc1.west);
+    \draw[line] ($(aL)+(0.38,0.10)$) -- (uc2.west);
+    \draw[line] ($(aL)+(0.38,0.06)$) -- (uc3.west);
+    \draw[line] ($(aL)+(0.38,0.02)$) -- (uc4.west);
+
+    \draw[line] ($(aR)+(-0.38,0.14)$) -- (uc2.east);
+    \draw[line] ($(aR)+(-0.38,0.10)$) -- (uc5.east);
+    \draw[line] ($(aR)+(-0.38,0.06)$) -- (uc6.east);
+    \draw[line] ($(aR)+(-0.38,0.02)$) -- (uc7.east);
+\end{tikzpicture}%
+}
+\vspace{0.3cm}
+\caption{Sơ đồ Use Case rút gọn của hệ thống IMU-DAQ với hai nhóm tác nhân chính}
+\label{fig:ch3_usecase}
+\end{figure}
+
+Để người đọc không chuyên sâu về phần cứng nhúng vẫn có thể nắm bắt ngay cách hệ thống vận hành ngoài thực tế --- từ rung động vật lý trên cánh quạt cho đến cảnh báo bảo trì trên màn hình --- Hình~\ref{fig:ch3_practical_workflow} tóm tắt quy trình hoạt động đầu cuối theo năm bước trực quan.
+
+\begin{figure}[H]
+\centering
+\resizebox{0.98\textwidth}{!}{%
+\begin{tikzpicture}[
+    font=\footnotesize,
+    stepbox/.style={draw=black, thick, rounded corners=3pt, fill=white, align=center, minimum width=2.7cm, minimum height=1.75cm, inner sep=4pt},
+    arr/.style={-{Stealth[length=2.3mm]}, thick, draw=black}
+]
+    \node[stepbox] (s1) {\textbf{1. Cảm nhận rung}\\Gắn MPU6500 lên\\bầu quạt đang quay\\(đo gia tốc 3 trục)};
+    \node[stepbox, right=0.55cm of s1] (s2) {\textbf{2. Đóng gói tại biên}\\Orange Pi Zero đọc\\lô FIFO qua ngắt\\(\texttt{mpu6500\_imudaq})};
+    \node[stepbox, right=0.55cm of s2] (s3) {\textbf{3. Truyền về máy}\\1 lệnh SSH pipe\\(\texttt{imu-capture})\\xuất tệp CSV};
+    \node[stepbox, right=0.55cm of s3] (s4) {\textbf{4. Phân tích tín hiệu}\\Khử trọng lực DC,\\tính $RMS_{3D}$ \&\\tách đỉnh FFT $1\times$};
+    \node[stepbox, right=0.55cm of s4] (s5) {\textbf{5. Cảnh báo bảo trì}\\Phân loại 4 mức:\\Tắt / Bình thường /\\Lệch nhẹ / Lệch nặng};
+
+    \draw[arr] (s1) -- (s2);
+    \draw[arr] (s2) -- (s3);
+    \draw[arr] (s3) -- (s4);
+    \draw[arr] (s4) -- (s5);
+
+    % Subtle bracket labels below
+    \draw[thick, dashed] ($(s1.south west)+(0,-0.25)$) -- ($(s2.south east)+(0,-0.25)$) node[midway, below=2pt, font=\scriptsize\bfseries]{Thiết bị gắn trên quạt (Edge)};
+    \draw[thick, dashed] ($(s3.south west)+(0,-0.25)$) -- ($(s5.south east)+(0,-0.25)$) node[midway, below=2pt, font=\scriptsize\bfseries]{Máy tính giám sát (Host Fedora)};
+\end{tikzpicture}%
+}
+\vspace{0.3cm}
+\caption{Quy trình vận hành thực tế đầu cuối của hệ thống giám sát rung động quạt (góc nhìn ứng dụng)}
+\label{fig:ch3_practical_workflow}
+\end{figure}
+
+\subsubsection{Đặc tả yêu cầu chức năng (FR) và yêu cầu phi chức năng đo lường được (NFR)}
+
+Để có tiêu chuẩn đánh giá rõ ràng ``đạt'' hay ``chưa đạt'' ngay từ khâu thiết kế trước khi tiến hành đo kiểm ở Chương~4, hệ thống được đặc tả thành hai nhóm yêu cầu đánh số: sáu \textbf{Yêu cầu chức năng} (\texttt{FR-1}--\texttt{FR-6}, Bảng~\ref{tab:ch3_fr}) và sáu \textbf{Yêu cầu phi chức năng đo lường được} (\texttt{NFR-1}--\texttt{NFR-6}, Bảng~\ref{tab:ch3_nfr}) với các ngưỡng xuất phát từ đặc tả vật lý của cảm biến MPU6500~\cite{mpu6500_ps}, giới hạn tài nguyên của Orange Pi Zero và yêu cầu xử lý tín hiệu rung động.
+
+\begin{table}[H]
+\centering
+\caption{Danh mục các yêu cầu chức năng (Functional Requirements --- FR) của hệ thống}
+\label{tab:ch3_fr}
+\footnotesize
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{1.3cm} >{\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}p{7.1cm} >{\raggedright\arraybackslash}p{3.2cm}@{}}
+\toprule
+\textbf{Mã} & \textbf{Tên yêu cầu} & \textbf{Mô tả chức năng cụ thể} & \textbf{Thành phần chính} \\
+\midrule
+\textbf{FR-1} & Nhận dạng phần cứng và cấu hình cảm biến & Khớp Device Tree \texttt{mpu6500@68} trên \texttt{i2c-0}, xác thực \texttt{WHO\_AM\_I = 0x70} (trả \texttt{-ENODEV} nếu sai), tắt 3 trục Gyroscope và khóa dải gia tốc $\pm 4g$. & \texttt{mpu6050-node.dtsi}, \texttt{mpu6500\_imudaq.ko} \\
+\midrule
+\textbf{FR-2} & Thu thập luồng IIO đa tần số & Xuất gia tốc 3 trục kèm dấu thời gian qua \texttt{/dev/iio:deviceX} (khung 16~byte) bằng Threaded IRQ và đọc lô FIFO; hỗ trợ cấu hình 100, 200 và 500~Hz qua \texttt{sysfs}. & \texttt{mpu6500\_imudaq.ko}, \texttt{imu-capture} \\
+\midrule
+\textbf{FR-3} & Giám sát và phục hồi tràn bộ đệm FIFO & Phát hiện tràn FIFO phần cứng (\texttt{INT\_STATUS \& 0x10} hoặc \texttt{fifo\_count > 512}), tự reset FIFO để khôi phục và xuất bộ đếm đọc/ghi \texttt{fifo\_overflow\_count} ra \texttt{sysfs}. & \texttt{mpu6500\_imudaq.ko} (\texttt{sysfs}) \\
+\midrule
+\textbf{FR-4} & Đóng gói ảnh Embedded Linux bằng Yocto & Cô lập toàn bộ cấu hình kernel, Device Tree, out-of-tree driver và \texttt{imu-capture} trong layer \texttt{meta-imudaq}, đóng gói ảnh khởi động \texttt{.wic.gz} hoàn chỉnh. & \texttt{meta-imudaq}, \texttt{imudaq-image.bb} \\
+\midrule
+\textbf{FR-5} & Chuyển nóng đối chứng A/B & Hỗ trợ chuyển đổi trực tiếp quyền điều khiển thiết bị \texttt{0-0068} giữa mainline \texttt{inv-mpu6050-i2c} và \texttt{mpu6500\_imudaq} qua \texttt{unbind}/\texttt{bind} mà không khởi động lại bo. & \texttt{switch\_driver.sh}, \texttt{imu-bench-\allowbreak capture.py} \\
+\midrule
+\textbf{FR-6} & Phân loại 4 trạng thái rung động quạt & Đọc chuỗi CSV thu qua SSH, khử thành phần tĩnh DC, tính $RMS_{3D}$ và phổ FFT đỉnh $1\times$ để phân loại 4 trạng thái (\texttt{OFF}, \texttt{NORMAL}, \texttt{SLIGHT}, \texttt{SEVERE}) kèm biểu đồ trực quan. & \texttt{fan\_monitor.py}, \texttt{fan\_fft\_eval.py} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Danh mục các yêu cầu phi chức năng đo lường được (Non-Functional Requirements --- NFR)}
+\label{tab:ch3_nfr}
+\footnotesize
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{1.4cm} >{\raggedright\arraybackslash}p{2.9cm} >{\raggedright\arraybackslash}p{6.8cm} >{\raggedright\arraybackslash}p{3.9cm}@{}}
+\toprule
+\textbf{Mã} & \textbf{Hạng mục} & \textbf{Tiêu chí đo và cơ sở chọn ngưỡng} & \textbf{Phương pháp kiểm chứng} \\
+\midrule
+\textbf{NFR-1} & Toàn vẹn dữ liệu liên tục & \texttt{fifo\_overflow\_count = 0} và số mẫu thu được $\ge 99\%$ số mẫu kỳ vọng trong 10~phút liên tục tại 200~Hz dưới tải CPU cao (đáp ứng yêu cầu giám sát không rơi mẫu). & Phiên thử bền 600~giây dưới tải 100\% CPU (\texttt{stability\_10m.log}). \\
+\midrule
+\textbf{NFR-2} & Độ ổn định tần số lấy mẫu & Sai số tần số hiệu dụng thực đo nằm trong $\pm 2\%$ so với tần số danh định (xuất phát trước khi đo từ hai cơ sở: dung sai nguồn xung PLL nội của MPU6500 ở chế độ \texttt{CLKSEL=0x01} là $\pm 2\%$ theo datasheet \texttt{PS-MPU-6500A-01}~\cite{mpu6500_ps}, và yêu cầu giữ độ dịch tần số đỉnh quay $\sim 20$~Hz không quá $\pm 0.4$~Hz trong băng dò FFT $[15, 25]$~Hz~\cite{oppenheim_2009}). & \texttt{qc\_analyzer.py} trên 24 lượt đo A/B (100 và 200~Hz). \\
+\midrule
+\textbf{NFR-3} & Chất lượng dấu thời gian (Timestamp Jitter) & $J_{\text{p99}} = P_{99}(|\Delta t_i - \overline{\Delta t}|) \le \mathbf{1.0~\text{ms}}$ ($\le 20\%$ chu kỳ 5~ms tại 200~Hz) và không phát sinh bước đảo thứ tự $\Delta t < 0$ trên cả hai chế độ \textit{Idle} và \textit{Loaded}. & Benchmark A/B (\texttt{qc\_analyzer.py}, Bảng đối chứng \& đồ thị ECDF). \\
+\midrule
+\textbf{NFR-4} & Độ chính xác phân loại \& an toàn thang đo & Độ chính xác phân loại $\ge \mathbf{95\%}$ trên tập kiểm tra độc lập (Hold-out) và \textit{Stratified 5-Fold CV}; tỷ lệ mẫu bị cắt đỉnh (\textit{clipping}) $= \mathbf{0\%}$ trên thang $\pm 4g$. & \texttt{fan\_fft\_eval.py} (Ma trận nhầm lẫn \& kiểm tra clipping 35 tệp). \\
+\midrule
+\textbf{NFR-5} & Hiệu quả tài nguyên bo mạch biên & Tải CPU hệ thống ở 200~Hz \textit{Idle} $\le \mathbf{25\%}$ (chừa $\ge 75\%$ tài nguyên SoC H2+ cho tác vụ mạng/biên); ảnh nén \texttt{.wic.gz} $\le \mathbf{200~\text{MB}}$; mã nguồn driver $\le \mathbf{1{,}000~\text{LOC}}$ để dễ kiểm toán trắng. & \texttt{bench\_log.txt}, dung lượng tệp \texttt{.wic.gz}, thống kê LOC mã nguồn. \\
+\midrule
+\textbf{NFR-6} & Khả năng tái lập môi trường & Biên dịch lại sạch toàn bộ ảnh hệ điều hành và driver từ mã commit Git cố định nhánh \texttt{scarthgap}, có danh mục gói xác thực trong \texttt{.manifest}. & Log cấu hình BitBake, bảng commit Git và tệp \texttt{.manifest}. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Phân tích các phương án giải pháp và hướng tiếp cận}
+
+\subsubsection{So sánh các phương án thiết kế và biện luận lựa chọn giải pháp}
+
+Trước khi chốt kiến trúc hiện thực, nhóm đánh giá có hệ thống nhiều phương án giải pháp cạnh tranh trên bốn trục quyết định kỹ thuật cốt lõi và biện luận lựa chọn dựa trực tiếp trên tập yêu cầu \texttt{FR-1}--\texttt{FR-6} và \texttt{NFR-1}--\texttt{NFR-6} đã đặt ra ở Mục~3.1:
+
+\begin{enumerate}
+    \item \textbf{Trục 1 --- Nền tảng xử lý biên và hệ điều hành nhúng:}
+    \begin{itemize}
+        \item \textit{Phương án 1A (Vi điều khiển độc lập --- STM32/ESP32):} Có lợi thế về định thời ngắt cứng gần thời gian thực và công suất thấp, nhưng thiếu ngăn xếp Linux chuẩn (IIO, hệ thống tệp, SSH, Python) nên đòi hỏi tự thiết kế giao thức truyền thông và không phục vụ mục tiêu phát triển Linux kernel driver của đồ án.
+        \item \textit{Phương án 1B (SBC Linux chạy ảnh phân phối sẵn --- Armbian/Debian):} Nhanh ở bước khởi chạy ban đầu nhưng ảnh hệ điều hành lớn, tồn tại nhiều dịch vụ nền khó kiểm soát khi chạy benchmark CPU, đồng thời việc biên dịch và chép thủ công module trên thẻ nhớ khó đảm bảo khả năng tái lập sạch (\texttt{NFR-6}).
+        \item \textit{Phương án 1C (Được chọn --- Orange Pi Zero + Yocto Project 5.0 LTS \texttt{scarthgap}):} Đáp ứng đồng thời yêu cầu đóng gói tái lập từ mã commit Git cố định (\texttt{FR-4}, \texttt{NFR-6}), tách biệt tùy biến vào layer \texttt{meta-imudaq} và giữ kích thước ảnh console-only gọn nhẹ ($\le 200$~MB theo \texttt{NFR-5}).
+    \end{itemize}
+
+    \item \textbf{Trục 2 --- Tầng giao tiếp cảm biến MPU6500:}
+    \begin{itemize}
+        \item \textit{Phương án 2A (Đọc thăm dò ở user-space qua \texttt{/dev/i2c-0}):} Cài đặt nhanh bằng \texttt{smbus2}/\texttt{ioctl()}, nhưng tạo chuyển ngữ cảnh liên tục, phụ thuộc bộ lập lịch không thời gian thực và không tận dụng được chân ngắt cứng \texttt{INT} hay chuẩn IIO.
+        \item \textit{Phương án 2B (Dùng hoàn toàn driver mainline \texttt{inv-mpu6050-i2c}):} Có lợi thế ổn định và bộ nội suy timestamp top-half mịn, nhưng mã nguồn đa năng phức tạp (3,969 LOC), buộc dùng lớp trigger và sinh bus phụ \texttt{i2c-1}, mặc định 7 kênh $\pm 2g$, đặc biệt \textbf{không xuất bộ đếm tràn FIFO ra \texttt{sysfs}} nên không thỏa mãn \texttt{FR-3} và giới hạn kiểm toán trắng \texttt{NFR-5}.
+        \item \textit{Phương án 2C (Được chọn --- Custom IIO Driver \texttt{mpu6500\_imudaq} kết hợp giữ mainline làm hệ quy chiếu A/B):} Tinh gọn toàn bộ phần điều khiển xuống 505 LOC chuyên biệt cho đo rung 3 trục gia tốc ($\pm 4g$, tắt Gyroscope, 85 mẫu/FIFO), bổ sung thuộc tính đọc/ghi \texttt{fifo\_overflow\_count} trên \texttt{sysfs} (\texttt{FR-3}), và tận dụng cơ chế \texttt{unbind}/\texttt{bind} (\texttt{FR-5}) để đối chứng định lượng công bằng giữa hai trình điều khiển trên cùng phần cứng.
+    \end{itemize}
+
+    \item \textbf{Trục 3 --- Lựa chọn cơ chế nội tại tầng nhân (Device Tree, IIO Buffer và Ngắt):}
+    \begin{itemize}
+        \item \textit{Mô tả phần cứng:} Giữa \textit{Device Tree Overlay} (\texttt{.dtbo}, dễ nạp thử nhưng phụ thuộc kịch bản U-Boot) và \textit{tích hợp tĩnh \texttt{.dtsi} qua \texttt{linux-mainline\_\%.bbappend}}, nhóm chọn \textbf{tích hợp tĩnh \texttt{.dtsi}} để gắn cố định cấu hình \texttt{mpu6500@68} vào ảnh build Yocto.
+        \item \textit{Bộ đệm IIO:} Giữa \texttt{iio\_triggered\_buffer} (thêm tầng \texttt{current\_trigger} bắt buộc thiết lập ở user-space) và \texttt{devm\_iio\_kfifo\_buffer\_setup()} trực tiếp, nhóm chọn \textbf{\texttt{kfifo} trực tiếp} nhằm rút gọn đường dẫn dữ liệu từ luồng ngắt thẳng sang bộ đệm vòng 16~byte/mẫu.
+        \item \textit{Chế độ ngắt và đọc mẫu:} Giữa ngắt chốt mức (\textit{latch mode}) + đọc đơn mẫu 6~byte (dễ kẹt cạnh lên trên chân \texttt{PA6} của Allwinner H2+ và dễ mất mẫu khi CPU bận) và \textbf{xung ngắn 50~$\mu$s (\texttt{INT\_PIN\_CFG = 0x10}) + đọc lô FIFO} tối đa 32~byte/giao dịch SMBus, nhóm chọn phương án thứ hai để bảo đảm độ ổn định ngắt dài hạn và khả năng chống mất mẫu dưới tải nền (\texttt{NFR-1}).
+    \end{itemize}
+
+    \item \textbf{Trục 4 --- Truyền dữ liệu biên -- trạm và thuật toán chẩn đoán rung động:}
+    \begin{itemize}
+        \item \textit{Kênh truyền:} Giữa lưu cục bộ vào thẻ microSD (gây mòn thẻ và thiếu tính tức thời), triển khai cụm MQTT/InfluxDB ngay ở GĐ1 (vượt phạm vi nhân/driver trọng tâm) và \textbf{luồng SSH pipe (\texttt{imu-capture -{}-stdout}) xuất chuẩn CSV}, nhóm chọn SSH pipe vì tận dụng sẵn \texttt{sshd}, không tăng tải bộ nhớ trên bo 512~MB RAM và lưu trữ trực tiếp dữ liệu thô trên máy trạm để kiểm chứng lặp lại.
+        \item \textit{Thuật toán phân tích:} Giữa (i) chỉ dùng ngưỡng $RMS_{3D}$ miền thời gian (dễ nhạy nhiễu tại ranh giới hẹp giữa \texttt{NORMAL} và \texttt{SLIGHT}), (ii) mô hình học sâu (1D-CNN/LSTM, đòi hỏi tập dữ liệu lớn đa thiết bị vượt phạm vi GĐ1), và (iii) \textbf{kết hợp $RMS_{3D}$ khử DC với phân tích phổ FFT đỉnh $1\times$ trong băng 15--25~Hz}, nhóm chọn phương án kết hợp nhằm vừa duy trì khả năng giải thích vật lý rõ ràng theo lý thuyết mất cân bằng rô-to~\cite{randall_2021,scheffer_2004} vừa đạt biên phân tách lớn giữa các mức độ hỏng hóc (\texttt{NFR-4}).
+    \end{itemize}
+\end{enumerate}
+
+Bảng~\ref{tab:ch3_design_tradeoffs} tóm tắt ma trận đối chiếu các phương án và căn cứ lựa chọn giải pháp của đề tài.
+
+\begin{table}[H]
+\centering
+\caption{Ma trận so sánh các phương án thiết kế và biện luận lựa chọn giải pháp}
+\label{tab:ch3_design_tradeoffs}
+\footnotesize
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{2.6cm} >{\raggedright\arraybackslash}p{4.1cm} >{\raggedright\arraybackslash}p{3.6cm} >{\raggedright\arraybackslash}p{4.7cm}@{}}
+\toprule
+\textbf{Trục quyết định} & \textbf{Phương án đã khảo sát} & \textbf{Giải pháp lựa chọn} & \textbf{Biện luận lựa chọn theo FR/NFR} \\
+\midrule
+Nền tảng biên \& OS & (1A) STM32/ESP32; (1B) Armbian cài sẵn; (1C) OPI0 + Yocto 5.0 & \textbf{OPI0 + Yocto 5.0 (\texttt{meta-imudaq})} & Thỏa mãn đóng gói tái lập Git (\texttt{FR-4}, \texttt{NFR-6}), ảnh gọn $\le 200$~MB (\texttt{NFR-5}) và đủ ngăn xếp Linux IIO/SSH. \\
+\midrule
+Giao tiếp cảm biến & (2A) Polling \texttt{/dev/i2c-0}; (2B) Chỉ dùng mainline; (2C) Custom IIO + đối chứng A/B & \textbf{Custom \texttt{mpu6500\_imudaq} + đối chứng mainline} & Đạt kiểm toán trắng 505 LOC (\texttt{NFR-5}), tối ưu 3 trục $\pm 4g$, bổ sung \texttt{fifo\_overflow\_count} RW (\texttt{FR-3}) và kiểm định A/B (\texttt{FR-5}). \\
+\midrule
+Cơ chế tầng nhân & DT Overlay vs \texttt{.dtsi}; triggered buffer vs \texttt{kfifo}; Latch vs xung 50~$\mu$s & \textbf{\texttt{.dtsi} tĩnh + \texttt{kfifo} thẳng + xung 50~$\mu$s + lô FIFO} & Tránh kẹt cạnh lên trên \texttt{PA6}, bỏ lớp trigger thừa, chống mất mẫu khi CPU chịu tải 100\% (\texttt{FR-2}, \texttt{NFR-1}). \\
+\midrule
+Truyền tải \& Chẩn đoán & Thẻ SD/MQTT sớm vs SSH pipe; chỉ $RMS_{3D}$ vs Deep Learning vs $RMS_{3D}$ + FFT $1\times$ & \textbf{SSH pipe CSV + kết hợp $RMS_{3D}$ \& FFT $1\times$} & Không tăng tải bo 512~MB RAM; giải thích vật lý rõ, tăng độ tách biệt \texttt{SLIGHT/NORMAL} và đạt độ chính xác $\ge 95\%$ (\texttt{FR-6}, \texttt{NFR-4}). \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{Chiến lược triển khai từ dưới lên (Bottom-Up)}
+
+Nếu ở Chương~1 bài toán được đặt vấn đề theo hướng \textit{Top-Down} --- đi từ nhu cầu giám sát rung động động cơ quay và quạt công nghiệp tới yêu cầu khắc phục các khuyết điểm của driver sẵn có --- thì sau khi chốt giải pháp ở trên, quá trình hiện thực kỹ thuật áp dụng chặt chẽ phương pháp \textbf{tiếp cận từ dưới lên (\textit{Bottom-Up})}. Cách tiếp cận này giúp cô lập lỗi ở từng tầng độc lập, đảm bảo tầng dưới hoạt động ổn định trước khi xây dựng tầng kế tiếp:
 
 \begin{enumerate}
     \item \textbf{Pha 1 --- Bring-up phần cứng và chuẩn hóa Layer Yocto nền tảng:} Xác minh đúng biến thể SoC \texttt{allwinner,sun8i-h2-plus} trên bo mạch Orange Pi Zero từ ảnh Linux nền (\texttt{6.6.85}), chuẩn hóa cấu hình thành layer \texttt{meta-imudaq} và ảnh \texttt{imudaq-image} (kế thừa \texttt{core-image-base} trên Yocto Scarthgap), kiểm chứng khả năng khởi động qua Debug UART (\texttt{J3}), mạng Ethernet/SSH và xác nhận nhận diện cảm biến MPU6500 tại địa chỉ \texttt{0x68} trên bus \texttt{i2c-0}.
@@ -38,60 +246,57 @@ Hệ thống được phân chia thành bốn tầng chức năng tách biệt g
 
 Hình~\ref{fig:ch3_arch_diagram} minh họa trực quan mối liên kết giữa bốn tầng chức năng và ranh giới triển khai giữa thiết bị biên Orange Pi Zero với máy trạm phân tích Fedora.
 
-\begin{figure}[H]
+\begin{figure}[!ht]
 \centering
 \resizebox{0.98\textwidth}{!}{%
 \begin{tikzpicture}[
-    font=\footnotesize,
-    box/.style={draw=black, thick, rounded corners=2pt, fill=white, align=center, inner sep=5pt, minimum height=1.0cm},
-    group/.style={draw=black, dashed, rounded corners=3pt, inner xsep=9pt, inner ysep=11pt},
-    arr/.style={-{Stealth[length=2.3mm]}, thick, draw=black},
-    darr/.style={-{Stealth[length=2.1mm]}, thick, dashed, draw=black}
+    font=\small,
+    box/.style={draw=black, thick, rounded corners=2pt, fill=white, align=center, inner sep=4.5pt, minimum height=0.9cm},
+    group/.style={draw=black, dashed, rounded corners=3pt, inner xsep=8pt, inner ysep=10pt},
+    arr/.style={-{Stealth[length=2.2mm]}, thick, draw=black},
+    darr/.style={-{Stealth[length=2.0mm]}, thick, dashed, draw=black}
 ]
-    % Layer 1: Hardware
-    \node[box] (mpu) {\textbf{Cảm biến MPU6500}\\(\texttt{0x68}, \texttt{WHO\_AM\_I=0x70})\\FIFO 512~B, 3 trục $\pm 4g$};
-    \node[box, right=1.8cm of mpu] (opi) {\textbf{Orange Pi Zero}\\SoC Allwinner H2+\\(\texttt{i2c-0} 400~kHz, \texttt{PA6/IRQ~45})};
+    % Layer 1: Hardware (bottom) — generous 3.0cm horizontal gap between mpu and opi
+    \node[box, minimum width=5.2cm] (mpu) at (0.3, 0) {\textbf{Cảm biến MPU6500} (\texttt{0x68})\\FIFO 512~B, 3 trục $\pm 4g$};
+    \node[box, minimum width=5.8cm] (opi) at (8.5, 0) {\textbf{Orange Pi Zero} (Allwinner H2+)\\\texttt{i2c-0} 400~kHz, \texttt{PA6 / IRQ~45}};
 
-    % Layer 2: Kernel
-    \node[box, above=1.25cm of mpu, xshift=0.3cm] (cust) {\textbf{Custom Driver}\\\texttt{mpu6500\_imudaq.ko}\\(505 LOC, \texttt{kfifo}, \texttt{overflow})};
-    \node[box, right=0.8cm of cust] (mainl) {\textbf{Mainline Driver}\\\texttt{inv-mpu6050-i2c}\\(3,969 LOC, đối chứng A/B)};
-    \node[box, minimum width=9.2cm, above=0.65cm of $(cust.north)!0.5!(mainl.north)$] (iio) {\textbf{Linux IIO Subsystem \& Device Tree (\texttt{mpu6500@68})}\\\texttt{/dev/iio:deviceX} (khung 16~B) \quad|\quad \texttt{/sys/bus/iio/devices/...} (\texttt{sysfs})};
+    % Layer 2: Kernel — wide separation between cust (x=0.8) and mainl (x=8.3) so zero overlap
+    \node[box, minimum width=6.6cm] (cust) at (1.0, 2.55) {\textbf{Custom Driver} \texttt{mpu6500\_imudaq.ko}\\(505 LOC, \texttt{kfifo}, \texttt{fifo\_overflow\_count})};
+    \node[box, minimum width=5.8cm] (mainl) at (8.5, 2.55) {\textbf{Mainline Driver} \texttt{inv-mpu6050-i2c}\\(3,969 LOC, hệ quy chiếu A/B)};
+    \node[box, minimum width=13.7cm] (iio) at (4.55, 4.35) {\textbf{Linux IIO Subsystem \& Device Tree (\texttt{mpu6500@68})}\\\texttt{/dev/iio:deviceX} (khung 16~B) \quad|\quad \texttt{/sys/bus/iio/devices/...} (\texttt{sysfs})};
 
-    % Layer 3: Edge Userspace
-    \node[box, minimum width=9.2cm, above=1.15cm of iio] (edgeapp) {\textbf{Tầng User-space trên Bo mạch (Yocto \texttt{imudaq-image})}\\\texttt{/usr/bin/imu-capture} \quad|\quad \texttt{switch\_driver.sh} \quad|\quad \texttt{imu-bench-capture.py}};
+    % Layer 3: Edge Userspace — 2.45cm vertical spacing above iio so dashed frames never touch
+    \node[box, minimum width=13.7cm] (edgeapp) at (4.55, 6.80) {\textbf{User-space trên Bo mạch (Yocto \texttt{imudaq-image})}\\\texttt{/usr/bin/imu-capture} \quad|\quad \texttt{switch\_driver.sh} \quad|\quad \texttt{imu-bench-capture.py}};
 
-    % Grouping boxes (Edge side)
+    % Layer 4: Host Workstation — 2.65cm vertical spacing above edgeapp
+    \node[box, minimum width=13.7cm] (host) at (4.55, 9.45) {\textbf{Máy trạm Fedora (\texttt{imu-daq-host})}\\
+        \texttt{run\_ab\_benchmark.sh} + \texttt{qc\_analyzer.py} (Jitter, ECDF)\\
+        \texttt{fan\_monitor.py} ($RMS_{3D}$) + \texttt{fan\_fft\_eval.py} (FFT $1\times$, 5-Fold CV)};
+
+    % Grouping boxes (strictly non-overlapping dashed boundaries)
     \node[group, fit=(mpu)(opi)] (g_hw) {};
-    \node[fill=white, font=\scriptsize\bfseries, inner sep=2pt, anchor=west] at ($(g_hw.south west)+(0.25,0)$) {Tầng 1: Phần cứng \& Kết nối 5 dây};
+    \node[fill=white, font=\footnotesize\bfseries, inner sep=2pt, anchor=west] at ($(g_hw.south west)+(0.3,0)$) {Tầng 1: Phần cứng \& Kết nối 5 dây};
 
     \node[group, fit=(cust)(mainl)(iio)] (g_kern) {};
-    \node[fill=white, font=\scriptsize\bfseries, inner sep=2pt, anchor=west] at ($(g_kern.north west)+(0.25,0)$) {Tầng 2: Không gian Nhân Linux (\texttt{6.6.85})};
+    \node[fill=white, font=\footnotesize\bfseries, inner sep=2pt, anchor=west] at ($(g_kern.north west)+(0.3,0)$) {Tầng 2: Không gian Nhân Linux (\texttt{6.6.85})};
 
     \node[group, fit=(edgeapp)] (g_user) {};
-    \node[fill=white, font=\scriptsize\bfseries, inner sep=2pt, anchor=west] at ($(g_user.north west)+(0.25,0)$) {Tầng 3: Thu thập Biên (Edge)};
+    \node[fill=white, font=\footnotesize\bfseries, inner sep=2pt, anchor=west] at ($(g_user.north west)+(0.3,0)$) {Tầng 3: Thu thập Biên (Edge)};
 
-    % Layer 4: Host Workstation placed strictly to the right of g_user
-    \node[box, align=left, right=2.1cm of g_user.north east, anchor=north west, yshift=-0.35cm] (host) {
-        \textbf{Máy trạm Fedora (\texttt{imu-daq-host})}\\[4pt]
-        $\bullet$ \texttt{run\_ab\_benchmark.sh} (24 lượt)\\
-        $\bullet$ \texttt{qc\_analyzer.py} (Jitter, ECDF)\\
-        $\bullet$ \texttt{fan\_monitor.py} ($RMS_{3D}$ 1~s)\\
-        $\bullet$ \texttt{fan\_fft\_eval.py} (FFT 1$\times$, 5-Fold CV)
-    };
     \node[group, fit=(host)] (g_host) {};
-    \node[fill=white, font=\scriptsize\bfseries, inner sep=2pt, anchor=west] at ($(g_host.north west)+(0.25,0)$) {Tầng 4: Phân tích (Host)};
+    \node[fill=white, font=\footnotesize\bfseries, inner sep=2pt, anchor=west] at ($(g_host.north west)+(0.3,0)$) {Tầng 4: Phân tích trên Máy trạm (Host)};
 
-    % Arrows
-    \draw[arr] (mpu.east) -- node[above, font=\scriptsize]{\texttt{SDA/SCL}} node[below, font=\scriptsize]{\texttt{INT$\to$PA6}} (opi.west);
+    % Arrows (vertical arrows cleanly on right side, well clear of north-west titles)
+    \draw[arr] (mpu.east) -- node[above=2pt, font=\footnotesize]{\texttt{SDA/SCL}} node[below=2pt, font=\footnotesize]{\texttt{INT$\to$PA6}} (opi.west);
     \draw[arr] (opi.north) -- (cust.south);
     \draw[darr] (opi.north) -- (mainl.south);
     \draw[arr] (cust.north) -- (cust.north |- iio.south);
     \draw[darr] (mainl.north) -- (mainl.north |- iio.south);
-    \draw[arr] ($(iio.north)+(1.5,0)$) -- node[right, fill=white, inner sep=1.5pt, font=\scriptsize]{16~B/mẫu \& \texttt{sysfs}} ($(edgeapp.south)+(1.5,0)$);
-    \draw[arr] (edgeapp.east) -- node[above, font=\scriptsize]{Ethernet SSH} node[below, font=\scriptsize]{CSV Pipe} (host.west |- edgeapp.east);
+    \draw[arr] ($(iio.north)+(3.4,0)$) -- node[right=3pt, fill=white, inner sep=2pt, font=\footnotesize]{16~B/mẫu \& \texttt{sysfs}} ($(edgeapp.south)+(3.4,0)$);
+    \draw[arr] ($(edgeapp.north)+(3.4,0)$) -- node[right=3pt, fill=white, inner sep=2pt, font=\footnotesize]{SSH Pipe (CSV)} ($(host.south)+(3.4,0)$);
 \end{tikzpicture}%
 }
-\vspace{0.35cm}
+\vspace{0.25cm}
 \caption{Sơ đồ khối kiến trúc bốn tầng và luồng dữ liệu đầu cuối của hệ thống IMU-DAQ}
 \label{fig:ch3_arch_diagram}
 \end{figure}
@@ -102,7 +307,7 @@ Hình~\ref{fig:ch3_arch_diagram} minh họa trực quan mối liên kết giữa
 
 \textbf{Sơ đồ đấu nối phần cứng 5 dây:} Để đảm bảo giao tiếp I2C ở tốc độ Fast Mode 400~kHz và kích hoạt đúng ngắt cứng \texttt{IRQ~45}, module MPU6500 được kết nối với thanh header 26 chân của Orange Pi Zero theo Bảng~\ref{tab:ch3_wiring}. Chân \texttt{AD0} được để trống (mạch module có sẵn điện trở kéo xuống GND) nên cảm biến nhận địa chỉ I2C cố định là \texttt{0x68}. Để phục vụ gỡ lỗi và giám sát kernel độc lập với mạng Ethernet, ba chân Debug UART tại cổng \texttt{J3} (\texttt{GND}, \texttt{RX}, \texttt{TX}) được nối chéo tới bộ chuyển đổi USB-UART (3.3~V, baudrate 115200).
 
-\begin{table}[H]
+\begin{table}[htbp]
 \centering
 \caption{Bảng ánh xạ kết nối phần cứng 5 dây giữa MPU6500 và Orange Pi Zero}
 \label{tab:ch3_wiring}
@@ -308,58 +513,54 @@ out_unlock:
 
 \begin{figure}[H]
 \centering
-\resizebox{0.96\textwidth}{!}{%
-\begin{tikzpicture}[font=\footnotesize]
-    % Panel (a): Latch mode stuck
-    \node[anchor=west, font=\footnotesize\bfseries] at (0, 4.6) {(a) Chế độ chốt mức Latch (\texttt{INT\_PIN\_CFG = 0x30}) --- Rủi ro kẹt ngắt cạnh lên trên \texttt{PA6}};
-    \draw[-{Stealth[length=2mm]}, thick] (0, 2.95) -- (14.2, 2.95) node[right]{$t$};
-    \draw[thick] (0, 2.95) -- (0, 4.2);
-    \node[left, font=\scriptsize] at (0, 3.85) {HIGH};
-    \node[left, font=\scriptsize] at (0, 3.15) {LOW};
-    \draw[very thick] (0.1, 3.15) -- (1.4, 3.15) -- (1.4, 3.85) -- (13.4, 3.85);
-    \draw[dashed] (1.4, 2.95) -- (1.4, 4.15);
-    \draw[dashed] (5.6, 2.95) -- (5.6, 4.15);
-    \draw[dashed] (10.6, 2.95) -- (10.6, 4.15);
-    \node[below, font=\scriptsize] at (1.4, 2.92) {Mẫu $k$};
-    \node[below, font=\scriptsize] at (5.6, 2.92) {Mẫu $k+1$ (bị bỏ lỡ)};
-    \node[below, font=\scriptsize] at (10.6, 2.92) {Mẫu $k+2$ (kẹt ngắt)};
-    \node[draw=black, fill=white, font=\scriptsize, inner sep=2pt] at (3.5, 4.12) {Chưa kịp xóa \texttt{INT\_STATUS}};
-    \node[draw=black, dashed, fill=white, font=\scriptsize, inner sep=2pt] at (9.0, 3.42) {Không có cạnh lên mới $\Rightarrow$ \texttt{IRQ~45} ngừng kích hoạt};
+\resizebox{0.97\textwidth}{!}{%
+\begin{tikzpicture}[font=\small]
+    % Panel (a): Latch mode stuck (shifted cleanly upward for spacious separation)
+    \node[anchor=west, font=\small\bfseries] at (0, 5.90) {(a) Chế độ chốt mức Latch (\texttt{INT\_PIN\_CFG = 0x30}) --- Rủi ro kẹt ngắt trên \texttt{PA6}};
+    \draw[-{Stealth[length=2.1mm]}, thick] (0, 3.85) -- (13.4, 3.85) node[right]{$t$};
+    \draw[thick] (0, 3.85) -- (0, 5.2);
+    \node[left, font=\footnotesize] at (0, 4.85) {HIGH};
+    \node[left, font=\footnotesize] at (0, 4.05) {LOW};
+    \draw[very thick] (0.1, 4.05) -- (1.3, 4.05) -- (1.3, 4.85) -- (12.6, 4.85);
+    \draw[dashed] (1.3, 3.85) -- (1.3, 5.15);
+    \draw[dashed] (5.3, 3.85) -- (5.3, 5.15);
+    \draw[dashed] (9.8, 3.85) -- (9.8, 5.15);
+    \node[below, font=\footnotesize] at (1.3, 3.80) {Mẫu $k$};
+    \node[below, font=\footnotesize] at (5.3, 3.80) {Mẫu $k+1$ (bỏ lỡ)};
+    \node[below, font=\footnotesize] at (9.8, 3.80) {Mẫu $k+2$ (kẹt ngắt)};
+    \node[draw=black, fill=white, font=\footnotesize, inner sep=2.5pt] at (3.3, 5.18) {Chưa kịp xóa \texttt{INT\_STATUS}};
+    \node[draw=black, dashed, fill=white, font=\footnotesize, inner sep=2.5pt] at (8.7, 4.35) {Không có cạnh lên mới $\Rightarrow$ \texttt{IRQ~45} ngừng};
 
     % Panel (b): 50us Pulse mode + Timestamp comparison
-    \node[anchor=west, font=\footnotesize\bfseries] at (0, 2.15) {(b) Chế độ xung 50~$\mu$s (\texttt{INT\_PIN\_CFG = 0x10}) và so sánh vị trí ghi dấu thời gian};
-    \draw[-{Stealth[length=2mm]}, thick] (0, 0.35) -- (14.2, 0.35) node[right]{$t$};
-    \draw[thick] (0, 0.35) -- (0, 1.75);
-    \node[left, font=\scriptsize] at (0, 1.25) {HIGH};
-    \node[left, font=\scriptsize] at (0, 0.55) {LOW};
-    % Crisp 50us pulses at x=1.4, 5.6, 10.6
-    \draw[very thick] (0.1, 0.55)
-        -- (1.4, 0.55) -- (1.4, 1.25) -- (1.62, 1.25) -- (1.62, 0.55)
-        -- (5.6, 0.55) -- (5.6, 1.25) -- (5.82, 1.25) -- (5.82, 0.55)
-        -- (10.6, 0.55) -- (10.6, 1.25) -- (10.82, 1.25) -- (10.82, 0.55)
-        -- (13.4, 0.55);
-    \node[above, font=\scriptsize] at (1.51, 1.30) {50~$\mu$s};
-    \node[above, font=\scriptsize] at (5.71, 1.30) {50~$\mu$s};
-    \node[above, font=\scriptsize] at (10.71, 1.30) {50~$\mu$s};
+    \node[anchor=west, font=\small\bfseries] at (0, 2.55) {(b) Chế độ xung 50~$\mu$s (\texttt{INT\_PIN\_CFG = 0x10}) và điểm ghi dấu thời gian};
+    \draw[-{Stealth[length=2.1mm]}, thick] (0, 0.55) -- (13.4, 0.55) node[right]{$t$};
+    \draw[thick] (0, 0.55) -- (0, 2.0);
+    \node[left, font=\footnotesize] at (0, 1.50) {HIGH};
+    \node[left, font=\footnotesize] at (0, 0.75) {LOW};
+    \draw[very thick] (0.1, 0.75)
+        -- (1.3, 0.75) -- (1.3, 1.50) -- (1.55, 1.50) -- (1.55, 0.75)
+        -- (5.3, 0.75) -- (5.3, 1.50) -- (5.55, 1.50) -- (5.55, 0.75)
+        -- (9.8, 0.75) -- (9.8, 1.50) -- (10.05, 1.50) -- (10.05, 0.75)
+        -- (12.6, 0.75);
+    \node[above, font=\footnotesize] at (1.42, 1.56) {50~$\mu$s};
+    \node[above, font=\footnotesize] at (5.42, 1.56) {50~$\mu$s};
+    \node[above, font=\footnotesize] at (9.92, 1.56) {50~$\mu$s};
 
-    % Hardware period arrow
-    \draw[{Stealth[length=1.8mm]}-{Stealth[length=1.8mm]}, thick] (1.4, -0.10) -- (5.6, -0.10) node[midway, fill=white, font=\scriptsize]{Chu kỳ phần cứng $T_s$};
+    \draw[{Stealth[length=1.9mm]}-{Stealth[length=1.9mm]}, thick] (1.3, 0.08) -- (5.2, 0.08) node[midway, fill=white, font=\footnotesize]{Chu kỳ phần cứng $T_s$};
 
-    % Wakeup + I2C read bar between x=6.7 and x=9.1
-    \draw[draw=black, fill=white, thick] (6.8, 0.65) rectangle (9.1, 1.05);
-    \node[font=\scriptsize] at (7.95, 0.85) {Đọc I2C FIFO};
-    \draw[{Stealth[length=1.5mm]}-{Stealth[length=1.5mm]}, dashed] (5.82, 0.85) -- (6.8, 0.85);
-    \node[above, font=\scriptsize] at (8.05, 1.12) {Trễ \texttt{cpuidle} + I2C};
+    \draw[draw=black, fill=white, thick] (6.3, 0.85) rectangle (8.95, 1.32);
+    \node[font=\footnotesize] at (7.62, 1.08) {Đọc I2C FIFO};
+    \draw[{Stealth[length=1.6mm]}-{Stealth[length=1.6mm]}, dashed] (5.55, 1.08) -- (6.3, 1.08);
+    \node[above, font=\footnotesize] at (7.62, 1.38) {Trễ \texttt{cpuidle} + I2C};
 
-    % Non-overlapping timestamp markers
-    \draw[thick, -{Stealth[length=2mm]}] (4.3, -0.85) -- (5.58, 0.30);
-    \node[below, align=center, font=\scriptsize] at (4.1, -0.85) {$t_{\text{top}}$ (\textbf{Mainline})\\\texttt{iio\_pollfunc\_store\_time}};
+    \draw[thick, -{Stealth[length=2.1mm]}] (5.3, -0.72) -- (5.3, 0.50);
+    \node[below, align=center, font=\footnotesize] at (4.6, -0.74) {$t_{\text{top}}$ (\textbf{Mainline})\\\texttt{iio\_pollfunc\_store\_time}};
 
-    \draw[thick, -{Stealth[length=2mm]}] (9.9, -0.85) -- (9.12, 0.30);
-    \node[below, align=center, font=\scriptsize] at (10.3, -0.85) {$t_{\text{bot}}$ (\textbf{Custom v1})\\\texttt{iio\_get\_time\_ns()} sau đọc FIFO};
+    \draw[thick, -{Stealth[length=2.1mm]}] (9.35, -0.72) -- (8.95, 0.50);
+    \node[below, align=center, font=\footnotesize] at (9.9, -0.74) {$t_{\text{bot}}$ (\textbf{Custom v1})\\\texttt{iio\_get\_time\_ns()} sau đọc FIFO};
 \end{tikzpicture}%
 }
-\vspace{0.35cm}
+\vspace{0.3cm}
 \caption{Giản đồ thời gian chế độ ngắt chốt mức so với xung ngắn 50~$\mu$s và điểm ghi nhận dấu thời gian}
 \label{fig:ch3_int_timing}
 \end{figure}
@@ -410,9 +611,9 @@ static IIO_DEVICE_ATTR_RW(fifo_overflow_count, 0);
 \textbf{Chương trình thu thập dữ liệu (\texttt{imu-capture.py} / \texttt{/usr/bin/imu-capture}):} Được thiết kế gọn nhẹ trên \texttt{python3-core} để chạy trực tiếp trên Orange Pi Zero với mức tiêu tốn RAM/CPU thấp:
 \begin{itemize}
     \item Tự động quét \texttt{/sys/bus/iio/devices/iio:device*} để tìm đúng thiết bị có \texttt{name == "mpu6500-imudaq"} (tránh nhầm chỉ số \texttt{iio:device0}/\texttt{iio:device1} sau khi chuyển driver).
-    \item Tắt tạm \texttt{buffer/enable}, ghi tần số \texttt{--rate} vào \texttt{in\_accel\_sampling\_frequency}, xóa bộ đếm \texttt{fifo\_overflow\_count = 0}, bật cả 4 kênh trong \texttt{scan\_elements}, đặt độ dài hàng đợi \texttt{buffer/length = 2048} rồi kích hoạt \texttt{buffer/enable = 1}.
-    \item Đọc nhị phân từ tệp thiết bị \texttt{/dev/iio:deviceX} theo từng khối tối đa $64 \times 16 = 1024$~byte, giải mã 3 kênh gia tốc Big-Endian (\texttt{struct.unpack\_from(">hhh", buf, offset)}) và dấu thời gian 64-bit Little-Endian (\texttt{struct.unpack\_from("<q", buf, offset + 8)}), quy đổi sang đơn vị $g$ bằng cách chia cho \texttt{8192.0}, và xuất chuỗi CSV (\texttt{t\_ns,ax\_g,ay\_g,az\_g}) ra tệp (\texttt{--out}) hoặc luồng chuẩn (\texttt{--stdout}) để truyền trực tiếp qua SSH pipe về máy trạm.
-    \item Khối \texttt{finally} đảm bảo đóng tệp thiết bị và tắt \texttt{buffer/enable = 0} an toàn khi hết thời lượng \texttt{--duration} hoặc khi nhận tín hiệu \texttt{SIGINT}/\texttt{SIGTERM}.
+    \item Tắt tạm \texttt{buffer/enable}, ghi tần số \texttt{-{}-rate} vào \texttt{in\_accel\_sampling\_frequency}, xóa bộ đếm \texttt{fifo\_overflow\_count = 0}, bật cả 4 kênh trong \texttt{scan\_elements}, đặt độ dài hàng đợi \texttt{buffer/length = 2048} rồi kích hoạt \texttt{buffer/enable = 1}.
+    \item Đọc nhị phân từ tệp thiết bị \texttt{/dev/iio:deviceX} theo từng khối tối đa $64 \times 16 = 1024$~byte, giải mã 3 kênh gia tốc Big-Endian (\texttt{struct.unpack\_from(">hhh", buf, offset)}) và dấu thời gian 64-bit Little-Endian (\texttt{struct.unpack\_from("<q", buf, offset + 8)}), quy đổi sang đơn vị $g$ bằng cách chia cho \texttt{8192.0}, và xuất chuỗi CSV (\texttt{t\_ns,ax\_g,ay\_g,az\_g}) ra tệp (\texttt{-{}-out}) hoặc luồng chuẩn (\texttt{-{}-stdout}) để truyền trực tiếp qua SSH pipe về máy trạm.
+    \item Khối \texttt{finally} đảm bảo đóng tệp thiết bị và tắt \texttt{buffer/enable = 0} an toàn khi hết thời lượng \texttt{-{}-duration} hoặc khi nhận tín hiệu \texttt{SIGINT}/\texttt{SIGTERM}.
 \end{itemize}
 
 \textbf{Ứng dụng giám sát rung động trên máy trạm (\texttt{fan\_monitor.py}):} Đọc tệp CSV trên Fedora bằng thư viện \texttt{numpy} và hiển thị trực quan qua \texttt{matplotlib}:

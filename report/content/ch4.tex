@@ -19,7 +19,7 @@ Từ kiến trúc bốn tầng và phương pháp tiếp cận \textit{Bottom-Up
 \midrule
 \textbf{Mục 4.4:} Thực nghiệm Quạt \& Hiệu chuẩn & Kênh thu 200~Hz (\texttt{imu-capture}), mô hình quạt thật & Thu 35 tệp CSV (4 trạng thái), sửa lỗi ngưỡng mặt bàn, bổ sung phổ FFT 1$\times$, kiểm tra clipping $\pm 4g$, tách tập Hold-out \& 5-Fold CV qua \texttt{fan\_fft\_eval.py}. & Độ chính xác \textbf{20/20} Hold-out \& \textbf{35/35} 5-Fold CV, biểu đồ FFT 1$\times$, 8 ảnh \texttt{val\_*}/\texttt{demo\_*}, 5 video. \\
 \midrule
-\textbf{Mục 4.5:} Tổng kết sản phẩm & Toàn bộ tệp và kết quả từ Mục 4.1--4.4 & Lập ma trận truy vết sản phẩm theo ba miền (Build Host -- Target Board -- Workstation). & Hồ sơ nghiệm thu khép kín chuyển sang Chương~5. \\
+\textbf{Mục 4.5:} Truy vết yêu cầu \& Tổng kết & Toàn bộ tệp và kết quả từ Mục 4.1--4.4 & Lập bảng truy vết yêu cầu (\texttt{FR/NFR}) đánh giá Đạt/Chưa đạt và ma trận sản phẩm theo ba miền. & Bảng truy vết RTM và hồ sơ nghiệm thu chuyển sang Chương~5. \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -61,7 +61,7 @@ Quá trình biên dịch chéo được tổ chức theo mô hình \textit{Host 
     \item \textbf{Thiết lập không gian cấu hình build (\texttt{build-opi0/conf/}):}
     \begin{itemize}
         \item Tệp \texttt{bblayers.conf} khai báo \texttt{POKY\_BBLAYERS\_CONF\_VERSION = "2"} và liên kết 10 layer trong \texttt{/workdir/poky-scarthgap/...}; từ nền tảng thử nghiệm ban đầu (\texttt{meta-mpu6050}), thư mục layer dự án được chuẩn hóa tên thành \texttt{/workdir/poky-scarthgap/meta-imudaq} và cập nhật tương ứng vào biến \texttt{BBLAYERS}.
-        \item Tệp \texttt{local.conf} giữ vai trò quyết định cấu hình mục tiêu và bộ công cụ nền trong hệ thống tệp gốc: đặt \texttt{MACHINE ?= "orange-pi-zero"}, phân bổ tài nguyên biên dịch \texttt{BB\_NUMBER\_THREADS = "4"} và \texttt{PARALLEL\_MAKE = "-j 4"}, bật máy chủ SSH và tài khoản gỡ lỗi thông qua \texttt{IMAGE\_FEATURES += "ssh-server-openssh debug-tweaks"}, cấu hình giao diện nối tiếp \texttt{SERIAL\_CONSOLES = "115200;ttyS0"} khớp cổng Debug UART \texttt{J3}, khóa tệp cây thiết bị \texttt{KERNEL\_DEVICETREE ?= "allwinner/sun8i-h2-plus-orangepi-zero.dtb"}, chấp nhận \texttt{LICENSE\_FLAGS\_ACCEPTED += "commercial"}, và bổ sung sẵn bộ công cụ gỡ lỗi thực địa qua \texttt{IMAGE\_INSTALL:append = " i2c-tools libgpiod libgpiod-tools libiio python3 git nano iw"}.
+        \item Tệp \texttt{local.conf} giữ vai trò quyết định cấu hình mục tiêu và bộ công cụ nền trong hệ thống tệp gốc: đặt \texttt{MACHINE ?= "orange-pi-zero"}, phân bổ tài nguyên biên dịch \texttt{BB\_NUMBER\_THREADS = "4"} và \texttt{PARALLEL\_MAKE = "{}-j 4"}, bật máy chủ SSH và tài khoản gỡ lỗi thông qua \texttt{IMAGE\_FEATURES += "ssh-server-openssh debug-tweaks"}, cấu hình giao diện nối tiếp \texttt{SERIAL\_CONSOLES = "115200;ttyS0"} khớp cổng Debug UART \texttt{J3}, khóa tệp cây thiết bị \texttt{KERNEL\_DEVICETREE ?= "allwinner/sun8i-h2-plus-orangepi-zero.dtb"}, chấp nhận \texttt{LICENSE\_FLAGS\_ACCEPTED += "commercial"}, và bổ sung sẵn bộ công cụ gỡ lỗi thực địa qua \texttt{IMAGE\_INSTALL:append = " i2c-tools libgpiod libgpiod-tools libiio python3 git nano iw"}.
     \end{itemize}
     \item \textbf{Xây dựng layer cô lập \texttt{meta-imudaq}:}
     \begin{itemize}
@@ -114,43 +114,46 @@ IMAGE_INSTALL:append = " \
 
 Quan hệ kế thừa giữa các layer nền tảng nhánh \texttt{scarthgap}, layer nội bộ \texttt{meta-imudaq} và các tệp đầu ra qua trình biên dịch \texttt{BitBake} được tổng quát hóa trên Hình~\ref{fig:ch4_yocto_layers}.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \centering
 \resizebox{0.98\textwidth}{!}{%
 \begin{tikzpicture}[
-    font=\footnotesize,
-    box/.style={draw=black, thick, rounded corners=2pt, fill=white, align=center, inner sep=4.5pt},
-    arr/.style={-{Stealth[length=2.2mm]}, thick, draw=black}
+    font=\small,
+    box/.style={draw=black, thick, rounded corners=2pt, fill=white, align=center, inner sep=5pt},
+    arr/.style={-{Stealth[length=2.3mm]}, thick, draw=black}
 ]
-    % Base layers (left column)
-    \node[box, minimum width=4.1cm] (poky) {\textbf{\texttt{poky}} (5.0.21)\\\texttt{meta}, \texttt{meta-poky}};
-    \node[box, minimum width=4.1cm, below=0.35cm of poky] (oe) {\textbf{\texttt{meta-openembedded}}\\\texttt{oe}, \texttt{python}, \texttt{networking}};
-    \node[box, minimum width=4.1cm, below=0.35cm of oe] (arm) {\textbf{\texttt{meta-arm}}\\ARMv7 Toolchain};
-    \node[box, minimum width=4.1cm, below=0.35cm of arm] (sunxi) {\textbf{\texttt{meta-sunxi}}\\BSP \texttt{orange-pi-zero}};
+    % Row 1 Left: Base layers
+    \node[box, minimum width=5.0cm] (poky) {\textbf{\texttt{poky}} (5.0.21)\\\texttt{meta}, \texttt{meta-poky}};
+    \node[box, minimum width=5.0cm, below=0.35cm of poky] (oe) {\textbf{\texttt{meta-openembedded}}\\\texttt{oe}, \texttt{python}, \texttt{networking}};
+    \node[box, minimum width=5.0cm, below=0.35cm of oe] (arm) {\textbf{\texttt{meta-arm}}\\ARMv7 Toolchain};
+    \node[box, minimum width=5.0cm, below=0.35cm of arm] (sunxi) {\textbf{\texttt{meta-sunxi}}\\BSP \texttt{orange-pi-zero}};
 
-    \node[draw=black, dashed, rounded corners=3pt, inner xsep=8pt, inner ysep=9pt, fit=(poky)(oe)(arm)(sunxi)] (g_base) {};
-    \node[fill=white, font=\scriptsize\bfseries, inner sep=2pt] at (g_base.north) {Các Layer nền tảng (\texttt{scarthgap})};
+    \node[draw=black, dashed, rounded corners=3pt, inner xsep=9pt, inner ysep=11pt, fit=(poky)(oe)(arm)(sunxi)] (g_base) {};
+    \node[fill=white, font=\footnotesize\bfseries, inner sep=2pt] at (g_base.north) {Các Layer nền tảng (\texttt{scarthgap})};
 
-    % Custom layer meta-imudaq (middle column, strictly positioned right of g_base)
-    \node[box, minimum width=5.6cm, right=1.85cm of poky] (r_kern) {\texttt{linux-mainline\_\%.bbappend}\\(\texttt{mpu6050.cfg} + \texttt{mpu6050-node.dtsi})};
-    \node[box, minimum width=5.6cm, below=0.35cm of r_kern] (r_drv) {\texttt{mpu6500-imudaq\_1.0.bb}\\(\texttt{inherit module}, 505 LOC)};
-    \node[box, minimum width=5.6cm, below=0.35cm of r_drv] (r_app) {\texttt{imu-collector\_1.0.bb}\\(\texttt{imu-capture.py} $\to$ \texttt{/usr/bin/})};
-    \node[box, minimum width=5.6cm, below=0.35cm of r_app] (r_img) {\texttt{imudaq-image.bb}\\(\texttt{core-image-base} + gói dự án)};
+    % Row 1 Right: Custom layer meta-imudaq (generous 3.9cm gap so bblayers.conf has wide margins)
+    \node[box, minimum width=6.1cm, right=3.9cm of poky] (r_kern) {\texttt{linux-mainline\_\%.bbappend}\\(\texttt{mpu6050.cfg} + \texttt{mpu6050-node.dtsi})};
+    \node[box, minimum width=6.1cm, below=0.35cm of r_kern] (r_drv) {\texttt{mpu6500-imudaq\_1.0.bb}\\(\texttt{inherit module}, 505 LOC)};
+    \node[box, minimum width=6.1cm, below=0.35cm of r_drv] (r_app) {\texttt{imu-collector\_1.0.bb}\\(\texttt{imu-capture.py} $\to$ \texttt{/usr/bin/})};
+    \node[box, minimum width=6.1cm, below=0.35cm of r_app] (r_img) {\texttt{imudaq-image.bb}\\(\texttt{core-image-base} + gói dự án)};
 
-    \node[draw=black, dashed, rounded corners=3pt, inner xsep=8pt, inner ysep=9pt, fit=(r_kern)(r_drv)(r_app)(r_img)] (g_meta) {};
-    \node[fill=white, font=\scriptsize\bfseries, inner sep=2pt] at (g_meta.north) {Layer \texttt{meta-imudaq} (\texttt{PRIORITY = 6})};
+    \node[draw=black, dashed, rounded corners=3pt, inner xsep=9pt, inner ysep=11pt, fit=(r_kern)(r_drv)(r_app)(r_img)] (g_meta) {};
+    \node[fill=white, font=\footnotesize\bfseries, inner sep=2pt] at (g_meta.north) {Layer \texttt{meta-imudaq} (\texttt{PRIORITY = 6})};
 
-    % BitBake + Outputs (right column, strictly right of g_meta)
-    \node[box, minimum width=4.8cm, right=1.15cm of g_meta.north east, anchor=north west, yshift=-0.25cm] (bb) {\textbf{BitBake 2.8.1}\\Container Podman\\(Ubuntu~24.04, user \texttt{ubuntu})};
-    \node[box, minimum width=4.8cm, below=0.85cm of bb, align=left] (out) {\textbf{Đầu ra \texttt{deploy/images/}:}\\
+    % Row 2 Right: BitBake 2.8.1 (directly below meta-imudaq)
+    \node[box, minimum width=6.4cm, below=1.05cm of g_meta] (bb) {\textbf{BitBake 2.8.1} --- Container Podman\\(Ubuntu~24.04, user \texttt{ubuntu}, \texttt{local.conf})};
+
+    % Row 2 Left: Outputs deploy/images/ (aligned horizontally with BitBake, directly below g_base)
+    \node[box, minimum width=5.6cm, align=left] (out) at (g_base |- bb) {\textbf{Đầu ra \texttt{deploy/images/}:}\\
         $\bullet$ \texttt{sun8i-h2-plus-*.dtb}\\
         $\bullet$ \texttt{mpu6500\_imudaq.ko} (11.6~KB)\\
         $\bullet$ \texttt{/usr/bin/imu-capture}\\
         $\bullet$ \texttt{imudaq-image*.wic.gz} (142~MB)};
 
-    \draw[arr] (g_base.east) -- node[above, font=\scriptsize]{\texttt{bblayers}} node[below, font=\scriptsize]{\texttt{.conf}} (g_meta.west);
-    \draw[arr] (g_meta.east |- bb.west) -- (bb.west);
-    \draw[arr] (bb.south) -- (out.north);
+    % Arrows (strictly horizontal & wide clear whitespace around labels)
+    \draw[arr] (g_base.east) -- node[above=4pt, font=\footnotesize]{\texttt{bblayers.conf}} (g_meta.west |- g_base.east);
+    \draw[arr] (g_meta.south) -- node[right=4pt, font=\footnotesize]{Biên dịch chéo ARMv7} (bb.north);
+    \draw[arr] (bb.west) -- node[above=4pt, font=\footnotesize]{Đóng gói} (out.east);
 \end{tikzpicture}%
 }
 \vspace{0.35cm}
@@ -197,7 +200,7 @@ Tiếp nhận trực tiếp các sản phẩm biên dịch từ Mục~4.1, giai 
 gzip -dc imudaq-image-orange-pi-zero.rootfs-*.wic.gz \
     | sudo dd of=/dev/sda bs=4M conv=fsync status=progress
 \end{lstlisting}
-    \item \textbf{Thiết lập Debug UART và xử lý sự cố đường truyền console:} Cổng nối tiếp \texttt{J3} được kết nối với bộ chuyển đổi USB-UART (mức 3.3~V, 115200~bps). Trong lần kiểm thử đầu, cửa sổ dòng lệnh gặp hiện tượng không gõ được ký tự kèm thông báo \texttt{*** local echo ***} do tiếp xúc dây TX/RX lỏng và chế độ điều khiển luồng phần cứng đang bật. Sau khi kiểm tra vòng lặp (\textit{loopback}) dây nối và tắt điều khiển luồng bằng cờ \texttt{--flow n} (\texttt{sudo picocom -b 115200 --flow n /dev/ttyUSB0} hoặc \texttt{/dev/ttyACM0}), kết nối dòng lệnh console hoạt động ổn định.
+    \item \textbf{Thiết lập Debug UART và xử lý sự cố đường truyền console:} Cổng nối tiếp \texttt{J3} được kết nối với bộ chuyển đổi USB-UART (mức 3.3~V, 115200~bps). Trong lần kiểm thử đầu, cửa sổ dòng lệnh gặp hiện tượng không gõ được ký tự kèm thông báo \texttt{*** local echo ***} do tiếp xúc dây TX/RX lỏng và chế độ điều khiển luồng phần cứng đang bật. Sau khi kiểm tra vòng lặp (\textit{loopback}) dây nối và tắt điều khiển luồng bằng cờ \texttt{-{}-flow n} (\texttt{sudo picocom -b 115200 -{}-flow n /dev/ttyUSB0} hoặc \texttt{/dev/ttyACM0}), kết nối dòng lệnh console hoạt động ổn định.
     \item \textbf{Xác định kiến trúc khởi tạo SysVinit và đường dẫn người dùng trên Yocto:} Khác với giả định ban đầu về \texttt{systemd} (\texttt{dropbear.socket} hay \texttt{/etc/systemd/network/}), kiểm tra thực tế trong \texttt{/etc/rc5.d/} xác nhận ảnh \texttt{imudaq-image} vận hành theo cơ chế \textbf{SysVinit} với dịch vụ mạng \texttt{S01networking} và dịch vụ SSH \texttt{S09sshd}. Ngoài ra, thư mục chính của tài khoản \texttt{root} trên bản build Poky được đặt tại \texttt{/home/root} thay vì \texttt{/root} (lưu ý quan trọng khi gắn kết phân vùng \texttt{/dev/sda2} chép tệp trực tiếp từ Fedora). Nhóm cấu hình địa chỉ IP tĩnh \texttt{192.168.50.2/24} cho cổng \texttt{eth0} trong \texttt{/etc/network/interfaces} và nạp khóa công khai Ed25519 từ Fedora vào \texttt{/home/root/.ssh/authorized\_keys}, cho phép thực thi lệnh từ xa qua SSH và truyền luồng dữ liệu tự động không cần nhập mật khẩu.
 \end{enumerate}
 
@@ -239,33 +242,34 @@ Chi tiết cơ chế phối hợp của hai kịch bản bổ trợ trên bo m�
 
 Quy trình chuyển nóng quyền quản lý thiết bị I2C \texttt{0-0068} qua \texttt{sysfs} trong \texttt{switch\_driver.sh} được tóm tắt bằng lưu đồ trên Hình~\ref{fig:ch4_unbind_bind}.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \centering
-\resizebox{0.96\textwidth}{!}{%
+\resizebox{0.92\textwidth}{!}{%
 \begin{tikzpicture}[
-    font=\footnotesize,
-    node distance=0.45cm and 0.65cm,
-    proc/.style={draw=black, thick, rectangle, fill=white, align=center, inner sep=4pt, minimum height=0.85cm},
-    term/.style={draw=black, thick, rounded corners=8pt, fill=white, align=center, inner sep=4pt, minimum height=0.8cm},
-    dec/.style={draw=black, thick, diamond, aspect=2.2, fill=white, align=center, inner sep=2pt},
-    arr/.style={-{Stealth[length=2.1mm]}, thick, draw=black}
+    font=\small,
+    proc/.style={draw=black, thick, rectangle, fill=white, align=center, inner sep=5.5pt, minimum height=0.95cm, minimum width=4.6cm},
+    term/.style={draw=black, thick, rounded corners=8pt, fill=white, align=center, inner sep=5.5pt, minimum height=0.9cm, minimum width=4.2cm},
+    dec/.style={draw=black, thick, diamond, aspect=2.3, fill=white, align=center, inner sep=2.5pt},
+    arr/.style={-{Stealth[length=2.2mm]}, thick, draw=black}
 ]
-    \node[term] (s) {\texttt{switch\_driver.sh}\\\texttt{<custom|mainline>}};
-    \node[dec, right=0.55cm of s] (d1) {Đích = \texttt{custom} \&\\chưa \texttt{insmod}?};
-    \node[proc, below=0.55cm of d1] (ins) {\texttt{insmod}\\\texttt{mpu6500\_imudaq.ko}};
-    \node[proc, right=0.65cm of d1] (chk) {Đọc symlink\\driver giữ \texttt{0-0068}};
-    \node[dec, right=0.6cm of chk] (d2) {Đã đúng\\driver đích?};
-    \node[proc, below=0.55cm of d2] (ub) {Ghi \texttt{0-0068} $\to$ \texttt{unbind}\\chờ \texttt{0.5s} $\to$ ghi \texttt{bind}};
-    \node[term, right=0.65cm of d2] (ok) {Đọc \texttt{iio:device*/name}\\Xác nhận hoàn tất};
+    % Vertical main spine (x=5.0) with right-side action branches (x=10.8) => zero shrinkage & wide whitespace
+    \node[term] (s) at (0, 0) {\texttt{switch\_driver.sh}\\\texttt{<custom|mainline>}};
+    \node[dec]  (d1) at (5.3, 0) {Đích = \texttt{custom} \&\\chưa \texttt{insmod}?};
+    \node[proc] (ins) at (11.1, 0) {\texttt{insmod}\\\texttt{mpu6500\_imudaq.ko}};
+
+    \node[proc] (chk) at (5.3, -2.35) {Đọc symlink driver\\đang giữ \texttt{0-0068}};
+    \node[dec]  (d2)  at (5.3, -4.55) {Đã đúng\\driver đích?};
+    \node[proc] (ub)  at (11.1, -4.55) {Ghi \texttt{0-0068} $\to$ \texttt{unbind}\\chờ \texttt{0.5s} $\to$ ghi \texttt{bind}};
+    \node[term] (ok)  at (5.3, -6.75) {Đọc \texttt{iio:device*/name}\\Xác nhận hoàn tất};
 
     \draw[arr] (s) -- (d1);
-    \draw[arr] (d1) -- node[right, font=\scriptsize]{Có} (ins);
-    \draw[arr] (d1) -- node[above, font=\scriptsize]{Không} (chk);
-    \draw[arr] (ins.east) -| (chk.south);
-    \draw[arr] (chk) -- (d2);
-    \draw[arr] (d2) -- node[above, font=\scriptsize]{Có} (ok);
-    \draw[arr] (d2) -- node[right, font=\scriptsize]{Chưa} (ub);
-    \draw[arr] (ub.east) -| (ok.south);
+    \draw[arr] (d1.east) -- node[above=3pt, font=\footnotesize]{Có} (ins.west);
+    \draw[arr] (d1.south) -- node[left=4pt, font=\footnotesize]{Không} (chk.north);
+    \draw[arr] (ins.south) |- (chk.east);
+    \draw[arr] (chk.south) -- (d2.north);
+    \draw[arr] (d2.east) -- node[above=3pt, font=\footnotesize]{Chưa} (ub.west);
+    \draw[arr] (d2.south) -- node[left=4pt, font=\footnotesize]{Có} (ok.north);
+    \draw[arr] (ub.south) |- (ok.east);
 \end{tikzpicture}%
 }
 \vspace{0.35cm}
@@ -280,7 +284,7 @@ Trong quá trình nạp thử nhiều phiên bản \texttt{mpu6500\_imudaq.ko} l
 \begin{enumerate}
     \item \textbf{Lỗi kẹt ngắt cạnh lên trên chân \texttt{PA6} (\texttt{IRQ~45}):} Ở phiên bản driver ban đầu, hàm \texttt{mpu6500\_hw\_init()} cấu hình thanh ghi \texttt{INT\_PIN\_CFG} (\texttt{0x37}) bằng giá trị \texttt{0x30} (\texttt{MPU6500\_BIT\_LATCH\_INT\_EN | MPU6500\_BIT\_INT\_ANYRD\_2CLR}). Do nhân Linux đăng ký bắt cạnh lên (\texttt{IRQF\_TRIGGER\_RISING}), nếu một sự kiện ngắt mới phát sinh trước khi luồng \texttt{mpu6500\_irq\_thread()} kịp đọc giải phóng cờ, chế độ chốt mức giữ chân \texttt{INT} ở mức cao liên tục làm mất mọi cạnh lên tiếp theo (\textit{interrupt stuck}). Nhóm đã loại bỏ bit latch, đổi giá trị thanh ghi \texttt{0x37} sang \texttt{0x10} (chế độ phát xung ngắn 50~$\mu$s, xóa khi đọc) và bổ sung bước đọc xả thanh ghi \texttt{INT\_STATUS} (\texttt{0x3A}) ngay sau khi bật ngắt ở cuối hàm \texttt{mpu6500\_buffer\_postenable()}.
     \item \textbf{Lỗi bộ đếm ngắt giữ giá trị \texttt{0} do đấu dây nhầm chân vật lý:} Sau khi kiểm tra bằng công cụ \texttt{i2cget} xác nhận thanh ghi \texttt{0x37} đã mang đúng giá trị \texttt{0x10}, kiểm tra \texttt{grep mpu6500 /proc/interrupts} vẫn trả về \texttt{0} lần ngắt. Rà soát trực tiếp đầu cắm header phát hiện chân \texttt{INT} trên module MPU6500 chưa nối về Pin~7 (\texttt{PA6}) do trước đó cắm nhầm sang chân chọn địa chỉ \texttt{AD0}. Sau khi đấu nối lại đúng sơ đồ 5 dây (để trống \texttt{AD0}, nối \texttt{INT} $\leftrightarrow$ Pin~7), bộ đếm \texttt{IRQ~45} lập tức tăng đúng theo tần số lấy mẫu.
-    \item \textbf{Lỗi khóa bus I2C và treo thao tác gỡ driver ở tần số 500~Hz:} Khi chạy thử nghiệm \texttt{imu-capture.py --rate 500} trên dây nối jumper rời (20--30~cm) tại tốc độ bus \texttt{i2c-0} 400~kHz, bộ điều khiển \texttt{mv64xxx} mất đồng bộ ACK/SDA và xuất hiện liên tiếp thông báo lỗi trên Debug UART mỗi $\sim 2$~giây:
+    \item \textbf{Lỗi khóa bus I2C và treo thao tác gỡ driver ở tần số 500~Hz:} Khi chạy thử nghiệm \texttt{imu-capture.py -{}-rate 500} trên dây nối jumper rời (20--30~cm) tại tốc độ bus \texttt{i2c-0} 400~kHz, bộ điều khiển \texttt{mv64xxx} mất đồng bộ ACK/SDA và xuất hiện liên tiếp thông báo lỗi trên Debug UART mỗi $\sim 2$~giây:
 \begin{lstlisting}[style=termstyle]
 i2c i2c-0: mv64xxx: I2C bus locked, block: 1, time_left: 0
 \end{lstlisting}
@@ -464,7 +468,7 @@ Trong thực nghiệm ứng dụng, cảm biến MPU6500 được dán mặt lư
 \label{fig:ch4_fan_setup}
 \end{figure}
 
-Luồng dữ liệu được thu thập trực tiếp qua SSH pipe ở mức \textbf{200~Hz} (thời lượng \texttt{10~giây/lượt}) bằng lệnh \texttt{imu-capture --rate 200 --duration 10 --stdout} và lưu về các thư mục phân lớp trên máy trạm Fedora (\texttt{data/off/}, \texttt{data/normal/}, \texttt{data/slight/}, \texttt{data/severe/}). Tổng cộng nhóm thu được \textbf{31 tệp kiểm định} (gồm 6 tệp \texttt{OFF}, 10 tệp \texttt{NORMAL}, 10 tệp \texttt{SLIGHT} và 5 tệp \texttt{SEVERE}) cùng \textbf{4 tệp demo độc lập} (\texttt{data/demo/demo\_*.csv}) ghi hình đồng thời với các video vận hành thực tế (\texttt{off\_state.mp4}, \texttt{normal\_state.mp4}, \texttt{slight\_state.mp4} và \texttt{severe\_state.mp4}), tạo thành bộ dữ liệu thực nghiệm gồm \textbf{35 tệp CSV}.
+Luồng dữ liệu được thu thập trực tiếp qua SSH pipe ở mức \textbf{200~Hz} (thời lượng \texttt{10~giây/lượt}) bằng lệnh \texttt{imu-capture -{}-rate 200 -{}-duration 10 -{}-stdout} và lưu về các thư mục phân lớp trên máy trạm Fedora (\texttt{data/off/}, \texttt{data/normal/}, \texttt{data/slight/}, \texttt{data/severe/}). Tổng cộng nhóm thu được \textbf{31 tệp kiểm định} (gồm 6 tệp \texttt{OFF}, 10 tệp \texttt{NORMAL}, 10 tệp \texttt{SLIGHT} và 5 tệp \texttt{SEVERE}) cùng \textbf{4 tệp demo độc lập} (\texttt{data/demo/demo\_*.csv}) ghi hình đồng thời với các video vận hành thực tế (\texttt{off\_state.mp4}, \texttt{normal\_state.mp4}, \texttt{slight\_state.mp4} và \texttt{severe\_state.mp4}), tạo thành bộ dữ liệu thực nghiệm gồm \textbf{35 tệp CSV}.
 
 \subsubsection{Quá trình hiệu chuẩn ngưỡng từ sự cố thực tế và cấu trúc thực thi \texttt{fan\_monitor.py}}
 
@@ -508,10 +512,10 @@ Trong bước dựng ứng dụng và chạy thử trên quạt thật, quá tr�
 \end{tabular}
 \end{table}
 
-Từ Bảng~\ref{tab:ch4_fan_results}, Hình~\ref{fig:ch4_fan_plots}, Hình~\ref{fig:ch4_fan_fft} và Hình~\ref{fig:ch4_fan_eval}, bốn kết luận kỹ thuật nổi bật được rút ra:
+Từ Bảng~\ref{tab:ch4_fan_results}, Hình~\ref{fig:ch4_fan_fft}--\ref{fig:ch4_fan_plots_imb}, bốn kết luận kỹ thuật nổi bật được rút ra:
 \begin{enumerate}
-    \item \textbf{Phân tích phổ FFT giải quyết điểm yếu khoảng cách hẹp giữa \texttt{NORMAL} và \texttt{SLIGHT}:} Ở miền thời gian, khoảng cách giữa biên trên của \texttt{NORMAL} (\texttt{0.4381g}) và biên dưới của \texttt{SLIGHT} (\texttt{0.4941g}) khá hẹp (tỷ số trung bình chỉ \textbf{1.22$\times$}, biên gần nhất \textbf{1.13$\times$}, cách nhau \texttt{+0.056g}). Ngược lại, khi chuyển sang miền tần số bằng FFT cửa sổ Hann (Hình~\ref{fig:ch4_fan_fft}), biên độ tại đỉnh $1\times$ tần số quay vọt từ trung bình \texttt{0.0188g} (\texttt{NORMAL}) lên \texttt{0.2790g} (\texttt{SLIGHT}) --- \textbf{tỷ số tách biệt tăng vọt lên 14.8$\times$} (biên gần nhất \textbf{7.6$\times$}, từ \texttt{0.0221g} lên \texttt{0.1676g}). Hơn nữa, phổ FFT của \texttt{SLIGHT} đạt đỉnh sắc nét tại trung bình \texttt{21.02~Hz} ($\approx 1{,}261$~RPM), còn khi kẹp đồng xu ở \texttt{SEVERE}, tần số quay giảm nhẹ xuống \texttt{19.78~Hz} ($\approx 1{,}187$~RPM) do tăng tải cản khí động, đồng thời xuất hiện rõ các họa âm cơ học bậc cao $2\times$ ($\sim 39.4$~Hz) và $3\times$ ($\sim 59.1$~Hz) phù hợp với lý thuyết chẩn đoán mất cân bằng rotor~\cite{randall_2021,scheffer_2004}.
-    \item \textbf{Kết quả đánh giá tách tập Hold-out và Stratified 5-Fold CV:} Với tập hiệu chuẩn độc lập 15 tệp, bộ ngưỡng trung điểm cho $RMS_{3D}$ (\texttt{T0 = 0.20954g}, \texttt{T1 = 0.46087g}, \texttt{T2 = 1.01011g}) và cho đỉnh $1\times$ FFT (\texttt{F0 = 0.01020g}, \texttt{F1 = 0.15338g}, \texttt{F2 = 0.67660g}) đều phân loại chính xác \textbf{20/20 (100.0\%)} trên tập kiểm tra chưa thấy (gồm 16 tệp chính và 4 tệp demo). Tương tự, phép kiểm định chéo \textit{Stratified 5-Fold CV} trên toàn bộ 35 tệp đạt \textbf{35/35 (100.0\%)} ở cả hai đặc trưng với đường chéo ma trận nhầm lẫn \texttt{[7, 11, 11, 6]} (Hình~\ref{fig:ch4_fan_eval}).
+    \item \textbf{Phân tích phổ FFT giải quyết điểm yếu khoảng cách hẹp giữa \texttt{NORMAL} và \texttt{SLIGHT}:} Ở miền thời gian, khoảng cách giữa biên trên của \texttt{NORMAL} (\texttt{0.4381g}) và biên dưới của \texttt{SLIGHT} (\texttt{0.4941g}) khá hẹp (tỷ số trung bình chỉ \textbf{1.22$\times$}, biên gần nhất \textbf{1.13$\times$}, cách nhau \texttt{+0.056g}). Thực tế quan sát ngay trên phiên \texttt{demo\_normal} (Hình~\ref{fig:ch4_fan_plots_ok}b) cho thấy: dù trung vị toàn phiên đạt \texttt{0.4381g} (vẫn nằm dưới \texttt{T1 = 0.4609g} nên phân loại đúng \texttt{NORMAL}), có tới \textbf{3/10 cửa sổ 1~giây} dao động chạm hoặc nhỉnh hơn \texttt{T1} (\texttt{0.4628g}--\texttt{0.4663g}); trái lại, trên chính tệp này đỉnh phổ $1\times$ FFT chỉ đạt \texttt{0.0174g} --- thấp hơn gần \textbf{9 lần} ngưỡng quyết định \texttt{F1 = 0.1534g}. Tổng quát trên 35 tệp, khi chuyển sang miền tần số bằng FFT cửa sổ Hann (Hình~\ref{fig:ch4_fan_fft}), biên độ tại đỉnh $1\times$ tần số quay vọt từ trung bình \texttt{0.0188g} (\texttt{NORMAL}) lên \texttt{0.2790g} (\texttt{SLIGHT}) --- \textbf{tỷ số tách biệt tăng vọt lên 14.8$\times$} (biên gần nhất \textbf{7.6$\times$}, từ \texttt{0.0221g} lên \texttt{0.1676g}), khẳng định đỉnh $1\times$ FFT là đặc trưng chẩn đoán tin cậy hơn hẳn so với $RMS_{3D}$ đơn lẻ. Hơn nữa, phổ FFT của \texttt{SLIGHT} đạt đỉnh sắc nét tại trung bình \texttt{21.02~Hz} ($\approx 1{,}261$~RPM), còn khi kẹp đồng xu ở \texttt{SEVERE}, tần số đỉnh $1\times$ dịch chuyển nhẹ xuống \texttt{19.78~Hz} ($\approx 1{,}187$~RPM) --- nhóm đặt giả thuyết hiện tượng giảm tốc này xuất phát từ tăng tải cản khí động, mô-men quán tính và ma sát rung do đồng xu (cần đo kiểm độc lập bằng cảm biến tốc độ quay tachometer ở Giai đoạn~2 để xác thực) --- đồng thời xuất hiện rõ các họa âm cơ học bậc cao $2\times$ ($\sim 39.4$~Hz) và $3\times$ ($\sim 59.1$~Hz) phù hợp với lý thuyết chẩn đoán mất cân bằng rotor~\cite{randall_2021,scheffer_2004}.
+    \item \textbf{Kết quả đánh giá tách tập Hold-out, Stratified 5-Fold CV và đối chiếu hai bộ ngưỡng $T_2$:} Với tập hiệu chuẩn độc lập 15 tệp, bộ ngưỡng trung điểm cho $RMS_{3D}$ (\texttt{T0 = 0.20954g}, \texttt{T1 = 0.46087g}, \texttt{T2 = 1.01011g}) và cho đỉnh $1\times$ FFT (\texttt{F0 = 0.01020g}, \texttt{F1 = 0.15338g}, \texttt{F2 = 0.67660g}) đều phân loại chính xác \textbf{20/20 (100.0\%)} trên tập kiểm tra chưa thấy (gồm 16 tệp chính và 4 tệp demo). Tương tự, phép kiểm định chéo \textit{Stratified 5-Fold CV} trên toàn bộ 35 tệp đạt \textbf{35/35 (100.0\%)} ở cả hai đặc trưng với đường chéo ma trận nhầm lẫn \texttt{[7, 11, 11, 6]} (Hình~\ref{fig:ch4_fan_eval}). Cần phân biệt rõ hai giá trị ngưỡng $T_2$ được áp dụng đúng theo ngữ cảnh sử dụng trong báo cáo: (i) \textbf{bộ ngưỡng vận hành trong \texttt{analysis/thresholds.json}} ở Mục~4.4.2 (\texttt{T2 = 0.99607g}) được tính từ 4 tệp mẫu đại diện đơn lẻ (\texttt{rms\_severe = 1.48498g}) và được \texttt{fan\_monitor.py} dùng để vẽ các đường ngưỡng nét đứt trên bốn đồ thị demo (Hình~\ref{fig:ch4_fan_plots_ok}--\ref{fig:ch4_fan_plots_imb}); trong khi (ii) \textbf{bộ ngưỡng đánh giá Hold-out} trong \texttt{analysis/fan\_fft\_eval.py} (\texttt{T2 = 1.01011g}, hiển thị trên Hình~\ref{fig:ch4_fan_eval}) được tính nghiêm ngặt từ trung vị 15 tệp hiệu chuẩn tách rời (trung vị 2 tệp hiệu chuẩn \texttt{severe\_01/02} là \texttt{1.51305g}). Độ chênh giữa hai giá trị chỉ là \texttt{+0.0140g} (\texttt{1.4\%}), rất nhỏ so với khoảng cách trống giữa \texttt{SLIGHT} ($\le 0.5406g$) và \texttt{SEVERE} ($\ge 1.4828g$), nên cả hai bộ ngưỡng đều cho kết quả phân loại hoàn toàn đồng nhất (\textbf{20/20}).
     \item \textbf{Kiểm tra định lượng hiện tượng cắt đỉnh (\textit{Clipping}) ở thang $\pm 4g$:} Quét toàn bộ mẫu gia tốc thô trên 35 tệp ghi nhận \textbf{0 mẫu chạm ngưỡng bão hòa ($\ge 3.99g$)}; biên độ lớn nhất đo được là \texttt{3.8037g} tại \texttt{demo\_severe.csv} và \texttt{3.6382g} tại \texttt{severe\_01.csv}. Dù chưa xảy ra cắt đỉnh, mức \textbf{95.1\% toàn thang đo $\pm 4g$} chứng tỏ biên dự trữ an toàn chỉ còn dưới 5\% --- đây là căn cứ định lượng rõ ràng để khuyến nghị chuyển sang thang $\pm 8g$ khi giám sát các trạng thái lệch tâm nặng hơn.
     \item \textbf{Ghi nhận giới hạn quy mô thực nghiệm:} Độ chính xác 100\% nêu trên đạt được trong điều kiện có kiểm soát gồm \textbf{một quạt duy nhất, một cấp tốc độ gió, một vị trí gắn cảm biến cố định} và cỡ mẫu lớp \texttt{SEVERE} còn khiêm tốn ($n = 6$), đồng thời khối lượng vật lệch tâm ($m$) và bán kính gắn ($r$) chưa được cân đo để dựng đường cong kiểm chứng $F = mr\omega^2$. Các yếu tố mở rộng này sẽ được thảo luận thẳng thắn ở Chương~5.
 \end{enumerate}
@@ -532,39 +536,80 @@ Từ Bảng~\ref{tab:ch4_fan_results}, Hình~\ref{fig:ch4_fan_plots}, Hình~\ref
 \label{fig:ch4_fan_eval}
 \end{figure}
 
-Hình~\ref{fig:ch4_fan_plots} minh họa bốn biểu đồ chuỗi thời gian đầu ra trực tiếp từ \texttt{fan\_monitor.py} cho bốn phiên demo độc lập. Có thể quan sát rõ ở đồ thị phía trên rằng thành phần tĩnh của trục \texttt{az} luôn nằm quanh gia tốc trọng trường $-1.0g$ (do chiều lắp cảm biến hướng lên trên bầu quạt), trong khi biên độ dao động ba trục tăng rõ rệt qua từng cấp: từ mức nhiễu tĩnh rất nhỏ ở trạng thái \texttt{OFF} (Hình~\ref{fig:ch4_fan_plots}a), lên $\sim\pm 0.5g$ ở \texttt{NORMAL} (Hình~\ref{fig:ch4_fan_plots}b), lên $\sim\pm 1.3g$ ở \texttt{SLIGHT IMBALANCE} (Hình~\ref{fig:ch4_fan_plots}c) và tiệm cận $\pm 3.80g$ (95.1\% thang $\pm 4g$, 0 mẫu cắt đỉnh) ở \texttt{SEVERE IMBALANCE} (Hình~\ref{fig:ch4_fan_plots}d). Ở đồ thị phía dưới, đường $RMS_{3D}$ đã khử thành phần tĩnh DC không bị ảnh hưởng bởi $-1.0g$ trọng lực và tách biệt qua ba ngưỡng $T_0, T_1, T_2$.
+Hình~\ref{fig:ch4_fan_plots_ok} và Hình~\ref{fig:ch4_fan_plots_imb} trình bày chi tiết ở khổ lớn bốn biểu đồ chuỗi thời gian đầu ra trực tiếp từ \texttt{fan\_monitor.py} (sử dụng bộ ngưỡng vận hành \texttt{thresholds.json}: $T_0 = 0.210g$, $T_1 = 0.461g$, $T_2 = 0.996g$) cho bốn phiên demo độc lập. Có thể quan sát rõ ở đồ thị phía trên của mỗi cặp hình rằng thành phần tĩnh của trục \texttt{az} luôn nằm quanh gia tốc trọng trường $-1.0g$ (do chiều lắp cảm biến hướng lên trên bầu quạt), trong khi biên độ dao động ba trục tăng dần qua từng cấp: từ mức nhiễu tĩnh rất nhỏ ở trạng thái \texttt{OFF} (Hình~\ref{fig:ch4_fan_plots_ok}a), lên $\sim\pm 0.5g$ ở \texttt{NORMAL} (Hình~\ref{fig:ch4_fan_plots_ok}b), lên $\sim\pm 1.3g$ ở \texttt{SLIGHT IMBALANCE} (Hình~\ref{fig:ch4_fan_plots_imb}a) và tiệm cận $\pm 3.80g$ (95.1\% thang $\pm 4g$, 0 mẫu cắt đỉnh) ở \texttt{SEVERE IMBALANCE} (Hình~\ref{fig:ch4_fan_plots_imb}b). Ở đồ thị phía dưới mỗi hình, đường $RMS_{3D}$ đã khử thành phần tĩnh DC không bị ảnh hưởng bởi $-1.0g$ trọng lực; đồng thời có thể nhìn thấy trực quan trên Hình~\ref{fig:ch4_fan_plots_ok}b các cửa sổ 1~giây của \texttt{demo\_normal} nằm sát ngưỡng $T_1 = 0.461g$ --- minh chứng rõ cho vai trò kết hợp bộ lọc trung vị và đặc trưng phổ FFT $1\times$.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \centering
-\begin{minipage}[b]{0.48\textwidth}
-    \centering
-    \includegraphics[width=\textwidth]{image/demo_off.png}
-    \par\vspace{3pt}\small (a) Trạng thái \texttt{OFF / STATIONARY}
-\end{minipage}
-\hfill
-\begin{minipage}[b]{0.48\textwidth}
-    \centering
-    \includegraphics[width=\textwidth]{image/demo_normal.png}
-    \par\vspace{3pt}\small (b) Trạng thái \texttt{NORMAL}
-\end{minipage}
-\par\vspace{8pt}
-\begin{minipage}[b]{0.48\textwidth}
-    \centering
-    \includegraphics[width=\textwidth]{image/demo_slight.png}
-    \par\vspace{3pt}\small (c) Trạng thái \texttt{SLIGHT IMBALANCE}
-\end{minipage}
-\hfill
-\begin{minipage}[b]{0.48\textwidth}
-    \centering
-    \includegraphics[width=\textwidth]{image/demo_severe.png}
-    \par\vspace{3pt}\small (d) Trạng thái \texttt{SEVERE IMBALANCE}
-\end{minipage}
-\vspace{1cm}
-\caption{Biểu đồ gia tốc 3 trục và chỉ số $RMS_{3D}$ khử DC cho bốn trạng thái quạt thực nghiệm}
-\label{fig:ch4_fan_plots}
+\includegraphics[width=0.83\textwidth]{image/demo_off.png}
+\par\vspace{2pt}\small (a) Trạng thái \texttt{OFF / STATIONARY} (\texttt{demo\_off.csv})
+\par\vspace{10pt}
+\includegraphics[width=0.83\textwidth]{image/demo_normal.png}
+\par\vspace{2pt}\small (b) Trạng thái \texttt{NORMAL} (\texttt{demo\_normal.csv}) --- nhiều cửa sổ 1~giây tiến sát ngưỡng $T_1 = 0.461g$
+\vspace{0.35cm}
+\caption{Biểu đồ chuỗi thời gian gia tốc 3 trục và chỉ số $RMS_{3D}$ khử DC cho hai trạng thái bình thường (\texttt{OFF} và \texttt{NORMAL}, vẽ theo ngưỡng \texttt{thresholds.json})}
+\label{fig:ch4_fan_plots_ok}
 \end{figure}
 
-\subsection{Tổng hợp hệ thống tệp bàn giao và Ma trận sản phẩm}
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.83\textwidth]{image/demo_slight.png}
+\par\vspace{2pt}\small (a) Trạng thái \texttt{SLIGHT IMBALANCE} (\texttt{demo\_slight.csv})
+\par\vspace{10pt}
+\includegraphics[width=0.83\textwidth]{image/demo_severe.png}
+\par\vspace{2pt}\small (b) Trạng thái \texttt{SEVERE IMBALANCE} (\texttt{demo\_severe.csv}) --- biên độ đỉnh đạt $3.804g$ (95.1\% thang $\pm 4g$, 0 mẫu cắt đỉnh)
+\vspace{0.35cm}
+\caption{Biểu đồ chuỗi thời gian gia tốc 3 trục và chỉ số $RMS_{3D}$ khử DC cho hai trạng thái mất cân bằng (\texttt{SLIGHT} và \texttt{SEVERE}, vẽ theo ngưỡng \texttt{thresholds.json})}
+\label{fig:ch4_fan_plots_imb}
+\end{figure}
+
+\subsection{Đối chiếu truy vết yêu cầu và Tổng hợp sản phẩm bàn giao}
+
+Để đánh giá minh bạch mức độ hoàn thành của hệ thống so với các mục tiêu đã đặt ra trước khi thực nghiệm ở Chương~3, Bảng~\ref{tab:ch4_traceability} thiết lập \textbf{Bảng truy vết yêu cầu (\textit{Requirements Traceability Matrix})} ánh xạ từng yêu cầu chức năng (\texttt{FR-1}--\texttt{FR-6}) và phi chức năng đo lường được (\texttt{NFR-1}--\texttt{NFR-6}) sang phần thiết kế, bằng chứng kiểm chứng ở Chương~4 và kết luận trạng thái khách quan.
+
+{\footnotesize
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.18}
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{1.35cm} >{\raggedright\arraybackslash}p{2.15cm} >{\raggedright\arraybackslash}p{2.9cm} >{\raggedright\arraybackslash}p{5.3cm} >{\raggedright\arraybackslash}p{2.5cm}@{}}
+\caption{Bảng truy vết yêu cầu (\textit{Requirements Traceability Matrix}) đối chiếu Thiết kế --- Kết quả đo --- Trạng thái nghiệm thu}
+\label{tab:ch4_traceability} \\
+\toprule
+\textbf{Mã} & \textbf{Thiết kế (Ch.~3)} & \textbf{Bằng chứng (Ch.~4)} & \textbf{Kết quả đo thực tế} & \textbf{Kết luận} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Mã} & \textbf{Thiết kế (Ch.~3)} & \textbf{Bằng chứng (Ch.~4)} & \textbf{Kết quả đo thực tế} & \textbf{Kết luận} \\
+\midrule
+\endhead
+\endfoot
+\bottomrule
+\endlastfoot
+\textbf{FR-1} & Mục~3.4.1--3.4.2 & Mục~4.2.4, \texttt{i2cdetect}, \texttt{dmesg} & Probe khớp \texttt{0-0068}, \texttt{WHO\_AM\_I = 0x70}, tắt Gyro (\texttt{0x07}), khóa $\pm 4g$ (\texttt{0x08}). & \textbf{Đạt} \\
+\midrule
+\textbf{FR-2} & Mục~3.4.2, Hình~\ref{fig:ch3_irq_flowchart} & Mục~4.2.3--4.2.4, Bảng~\ref{tab:ch4_ab_benchmark} & Xuất khung 16~byte qua \texttt{/dev/iio:device0} ổn định tại \textbf{100} và \textbf{200~Hz}; riêng mức \textbf{500~Hz} bị khóa bus \texttt{mv64xxx} trên dây nối rời. & \textbf{Đạt một phần} \newline (Xem Mục~5.2) \\
+\midrule
+\textbf{FR-3} & Mục~3.4.2, Hình~\ref{fig:ch3_irq_flowchart} & Mục~4.2.4, Mục~4.3.3 & Thuộc tính \texttt{fifo\_overflow\_count} (RW) hoạt động trên \texttt{sysfs} và bằng \texttt{0} qua mọi phép đo; nhánh phục hồi khi tràn thật chưa kiểm chứng bằng \textit{fault injection}. & \textbf{Đạt một phần} \newline (Xem Mục~5.2) \\
+\midrule
+\textbf{FR-4} & Mục~3.4.1 & Mục~4.1.4, Hình~\ref{fig:ch4_yocto_layers}, Bảng~\ref{tab:ch4_yocto_files} & Build sạch \texttt{imudaq-image*.wic.gz} (142~MB), nạp thẻ microSD khởi động được; đủ gói trong \texttt{.manifest}. & \textbf{Đạt} \\
+\midrule
+\textbf{FR-5} & Mục~3.4.4 & Mục~4.2.2, Hình~\ref{fig:ch4_unbind_bind}, \texttt{dmesg} & Chuyển nóng qua lại giữa \texttt{inv-mpu6050-i2c} và \texttt{mpu6500\_imudaq} sạch qua \texttt{switch\_driver.sh}. & \textbf{Đạt} \\
+\midrule
+\textbf{FR-6} & Mục~3.4.3, 3.4.5 & Mục~4.4.3, Hình~\ref{fig:ch4_fan_fft}--\ref{fig:ch4_fan_plots_imb} & \texttt{fan\_monitor.py} và \texttt{fan\_fft\_eval.py} phân loại 4 trạng thái bằng $RMS_{3D}$ và FFT $1\times$ kèm biểu đồ. & \textbf{Đạt} \\
+\midrule
+\textbf{NFR-1} & Bảng~\ref{tab:ch3_nfr} & Mục~4.3.3 (\texttt{stability\_10m}) & \texttt{122,065} mẫu trong \texttt{599.96~s} ở 200~Hz tải 100\% CPU ($\ge 100\%$ kỳ vọng danh định), \texttt{overflow = 0}. & \textbf{Đạt} \\
+\midrule
+\textbf{NFR-2} & Bảng~\ref{tab:ch3_nfr} & Bảng~\ref{tab:ch4_ab_benchmark} & Tần số thực đạt \texttt{101.71~Hz} ($+1.71\%$) ở 100~Hz và \texttt{203.42~Hz} ($+1.71\%$) ở 200~Hz, nằm trong ngưỡng $\pm 2\%$. & \textbf{Đạt} \\
+\midrule
+\textbf{NFR-3} & Bảng~\ref{tab:ch3_nfr}, Hình~\ref{fig:ch3_int_timing} & Bảng~\ref{tab:ch4_ab_benchmark}, Hình~\ref{fig:ch4_ab_comp}--\ref{fig:ch4_ab_cdf} & \textit{Loaded:} \texttt{0.608~ms} (100~Hz) và \texttt{0.302~ms} (200~Hz) ($\le 1.0$~ms). \textit{Idle:} \textbf{\texttt{3.950--4.514~ms}} ($> 1.0$~ms) và xuất hiện bước $\Delta t < 0$ do gán mốc ở bottom-half. & \textbf{Chưa đạt (Idle)} \newline (Xem Mục~5.2--5.3) \\
+\midrule
+\textbf{NFR-4} & Bảng~\ref{tab:ch3_nfr} & Bảng~\ref{tab:ch4_fan_results}, Hình~\ref{fig:ch4_fan_eval} & Hold-out \textbf{20/20 (100\%)}, 5-Fold CV \textbf{35/35 (100\%)} ($\ge 95\%$); \textbf{0} mẫu cắt đỉnh ($\max|a| = 3.804g = 95.1\%$ FS). & \textbf{Đạt} \newline (\textit{trong 1 quạt/1 tốc độ}) \\
+\midrule
+\textbf{NFR-5} & Bảng~\ref{tab:ch3_nfr} & Bảng~\ref{tab:ch4_ab_benchmark}, Mục~4.1.4, Phụ lục~C & CPU 200~Hz \textit{Idle} = \texttt{19.63\%} ($\le 25\%$); ảnh \texttt{.wic.gz} = \texttt{142~MB} ($\le 200$~MB); driver = \texttt{505 LOC} ($\le 1{,}000$ LOC). & \textbf{Đạt} \\
+\midrule
+\textbf{NFR-6} & Bảng~\ref{tab:ch3_nfr} & Bảng~\ref{tab:ch4_yocto_layers}, Mục~4.1.4 & Cố định 4 mã commit Git nhánh \texttt{scarthgap} và kiểm kê đủ 3 gói dự án trong \texttt{.manifest}. & \textbf{Đạt} \\
+\end{longtable}
+}
+
+Tổng hợp từ Bảng~\ref{tab:ch4_traceability}: trong tổng số 12 yêu cầu đặc tả trước khi thực nghiệm, hệ thống \textbf{đạt đầy đủ 9/12 yêu cầu} và \textbf{chưa đạt trọn vẹn 3/12 yêu cầu} (\texttt{FR-2} tại 500~Hz, \texttt{FR-3} ở bước kích hoạt lỗi tràn cưỡng bức, và \texttt{NFR-3} về Timestamp Jitter ở chế độ \textit{Idle}). Toàn bộ ba khoảng trống định lượng này đều đã được phân tích nguyên nhân gốc rễ và đưa vào kế hoạch nâng cấp trọng tâm ở Chương~5.
 
 Khép lại toàn bộ chu trình từ cấu hình Yocto (Mục~4.1), triển khai bo mạch và gỡ lỗi driver (Mục~4.2), đánh giá A/B (Mục~4.3) đến thực nghiệm trên quạt thật (Mục~4.4), Bảng~\ref{tab:ch4_deliverables} tổng hợp ma trận sản phẩm bàn giao đầy đủ phân theo ba miền triển khai thực tế của đồ án.
 
@@ -587,5 +632,7 @@ Khép lại toàn bộ chu trình từ cấu hình Yocto (Mục~4.1), triển kh
 \bottomrule
 \end{tabular}
 \end{table}
+
+Toàn bộ mã nguồn layer \texttt{meta-imudaq}, kịch bản bo mạch, bộ đo đối chứng A/B, 59 tệp dữ liệu CSV và biểu đồ tổng hợp trong Bảng~\ref{tab:ch4_deliverables} được lưu trữ công khai tại \url{https://github.com/GiangNguyen186/imudaq-mpu6500-opi0} (ảnh đĩa \texttt{.wic.gz} và 5 video thực nghiệm đính kèm tại mục \textit{Releases}; chi tiết cây thư mục và lệnh tái lập trình bày tại Phụ lục~A--B).
 
 Từ hệ thống hoàn chỉnh và toàn bộ số liệu, sự cố thực nghiệm đã ghi nhận xuyên suốt Chương~4, Chương~5 sẽ tổng kết những ưu điểm kỹ thuật nổi bật, phân tích thẳng thắn các giới hạn còn tồn tại (như khóa bus I2C tại 500~Hz hay đặc tính Jitter ở chế độ \textit{Idle}) và đề xuất lộ trình nâng cấp lên Đồ án Tốt nghiệp.

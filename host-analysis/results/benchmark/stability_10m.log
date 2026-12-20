@@ -1,0 +1,1 @@
+[BENCH] driver=custom rate_req=200 samples=122065 elapsed=600.00s eff_hz=203.44 cpu_pct=100.00 overflow=0

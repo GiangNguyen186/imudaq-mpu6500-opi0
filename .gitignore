@@ -1,3 +1,4 @@
+# Yocto upstream trees & heavy build artifacts
 poky-scarthgap/
 build-opi0/tmp/
 build-opi0/downloads/
@@ -8,14 +9,18 @@ build-opi0/sstate-cache/
 *.tar.gz
 *.ko
 *.o
+
+# Duplicate archives & Python caches
 data.zip
 figures.zip
 __pycache__/
 *.pyc
-*.aux
-*.log
-*.out
-*.toc
-*.lof
-*.lot
-*.synctex.gz
+
+# LaTeX build intermediates (scope *.log to report/ so benchmark logs are tracked)
+report/*.aux
+report/*.log
+report/*.out
+report/*.toc
+report/*.lof
+report/*.lot
+report/*.synctex.gz
